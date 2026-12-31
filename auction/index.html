@@ -48,7 +48,18 @@
     input:focus, textarea:focus { outline: none; border-color: #007E5D; background: #ffffff; }
     textarea { resize: vertical; min-height: 68px; margin-top: 8px; font-family: inherit; }
 
-    .grid-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    /* Room Section Headers */
+    .room-header {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 14px; font-weight: 800; color: #1f2937;
+      margin: 18px 2px 8px; padding: 0 2px;
+    }
+    .room-header:first-child { margin-top: 4px; }
+    .room-count { font-size: 12px; font-weight: 600; color: #6b7280; }
+    .room-chip-group { margin-top: 12px; }
+    .room-chip-title { font-size: 12px; font-weight: 700; color: #4b5563; margin-bottom: 6px; }
+
+    .grid-chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { background: #f3f4f6; color: #1f2937; border: 1px solid #e5e7eb; padding: 8px 12px; border-radius: 8px; font-size: 13px; font-weight: 500; cursor: pointer; }
     .chip.closed { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
 
@@ -82,6 +93,7 @@
     .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
     .badge-open { background: #e6f4ef; color: #007E5D; }
     .badge-closed { background: #fee2e2; color: #991b1b; }
+    .badge-room { background: #f3f4f6; color: #374151; border: 1px solid #e5e7eb; }
     .price-big { font-size: 30px; font-weight: 800; color: #007E5D; margin: 4px 0 12px; }
     .bid-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
   </style>
@@ -118,7 +130,7 @@
       <input type="number" id="manualIdInput" min="0" max="999" placeholder="마커 ID (예: 0)" />
       <button class="btn btn-secondary btn-sm" id="manualOpenBtn" style="white-space:nowrap;">열기</button>
     </div>
-    <div class="grid-chips" id="quickChips"></div>
+    <div id="quickChips"></div>
   </div>
 </section>
 
@@ -126,7 +138,7 @@
 <section id="tab-items" class="view">
   <div class="card" style="padding:10px 14px;">
     <div class="row" style="margin-top:0; flex-wrap:nowrap;">
-      <input type="text" id="itemSearchInput" placeholder="물건 이름 또는 번호 검색" />
+      <input type="text" id="itemSearchInput" placeholder="물건 이름, 번호, 방 검색" />
       <button class="btn btn-secondary btn-sm" id="filterToggleBtn" style="white-space:nowrap;">전체</button>
     </div>
   </div>
@@ -170,9 +182,10 @@
 <div class="modal-backdrop" id="itemModal">
   <div class="modal">
     <div class="modal-header">
-      <div>
+      <div style="display:flex; align-items:center; gap:6px;">
         <span class="badge" id="modalBadge">OPEN</span>
-        <span style="font-size:13px; color:#6b7280; margin-left:6px;" id="modalIdLabel">ID #00</span>
+        <span class="badge badge-room" id="modalRoomBadge" style="display:none;">방</span>
+        <span style="font-size:13px; color:#6b7280;" id="modalIdLabel">ID #00</span>
       </div>
       <button class="btn btn-secondary btn-sm" id="closeModalBtn">닫기</button>
     </div>
@@ -204,7 +217,7 @@
   </div>
 </div>
 
-<!-- 닉네임 입장 모달 (기본 표시 -> 저장된 닉네임이 있으면 즉시 닫힘) -->
+<!-- 닉네임 입장 모달 -->
 <div class="modal-backdrop center open" id="nickModal">
   <div class="modal-center">
     <div style="font-size:24px; margin-bottom:8px;">👋</div>
@@ -242,7 +255,6 @@
   var nickModal = document.getElementById("nickModal");
   var nickModalInput = document.getElementById("nickModalInput");
 
-  // 이미 저장된 닉네임이 있으면 입장 모달을 즉시 닫기
   if (nickname) {
     nickModal.classList.remove("open");
   }
@@ -253,6 +265,7 @@
       init[i] = {
         id: i,
         name: i === 0 ? "테스트 물건 #00" : "물건 #" + String(i).padStart(2, "0"),
+        room: "",
         desc: "",
         price: 5000,
         bidder: "",
@@ -265,6 +278,27 @@
 
   function getItemPhotoUrl(it) {
     return "./images/" + it.id + ".jpg";
+  }
+
+  function groupItemsByRoom(list) {
+    var groups = {};
+    var order = [];
+    list.sort(function (a, b) { return a.id - b.id; });
+    list.forEach(function (it) {
+      var label = (it.room && it.room.trim()) ? it.room.trim() : "미지정";
+      if (!groups[label]) {
+        groups[label] = [];
+        order.push(label);
+      }
+      groups[label].push(it);
+    });
+    // 방 이름 순 정렬하되 '미지정'은 맨 뒤로
+    order.sort(function (a, b) {
+      if (a === "미지정") return 1;
+      if (b === "미지정") return -1;
+      return a.localeCompare(b, "ko", { numeric: true });
+    });
+    return { groups: groups, order: order };
   }
 
   function setSyncState(state, msg) {
@@ -281,6 +315,7 @@
       merged[id] = {
         id: id,
         name: raw[k].name || ("물건 #" + String(id).padStart(2, "0")),
+        room: raw[k].room || "",
         desc: raw[k].desc || "",
         price: Number(raw[k].price) || 0,
         bidder: raw[k].bidder || "",
@@ -341,7 +376,7 @@
             var id = Number(parts[0]);
             if (!isNaN(id)) {
               if (!items[id]) {
-                items[id] = { id: id, name: "물건 #" + String(id).padStart(2, "0"), desc: "", price: 0, bidder: "", status: "OPEN", history: {} };
+                items[id] = { id: id, name: "물건 #" + String(id).padStart(2, "0"), room: "", desc: "", price: 0, bidder: "", status: "OPEN", history: {} };
               }
               if (parts.length === 1 && payload.data) {
                 var tmp = {};
@@ -455,7 +490,7 @@
     });
   });
 
-  // 물건 목록 탭
+  // 물건 목록 탭 (방별 그룹핑)
   var itemSearchInput = document.getElementById("itemSearchInput");
   var filterToggleBtn = document.getElementById("filterToggleBtn");
   itemSearchInput.addEventListener("input", renderAllItems);
@@ -481,6 +516,7 @@
       if (!q) return true;
       return String(it.id).includes(q)
         || it.name.toLowerCase().includes(q)
+        || (it.room || "").toLowerCase().includes(q)
         || (it.desc || "").toLowerCase().includes(q)
         || (it.bidder || "").toLowerCase().includes(q);
     });
@@ -488,31 +524,41 @@
       box.innerHTML = '<div class="card" style="color:#6b7280; text-align:center;">표시할 물건이 없습니다.</div>';
       return;
     }
+
+    var grouped = groupItemsByRoom(list);
     box.innerHTML = "";
-    list.forEach(function (it) {
-      var div = document.createElement("div");
-      div.className = "card item-row";
-      var isClosed = it.status === "CLOSED";
-      var photoUrl = getItemPhotoUrl(it);
-      div.innerHTML =
-        '<div class="thumb-wrap">' +
-          '<div class="thumb-fallback">📦</div>' +
-          '<img class="thumb" src="' + photoUrl + '" onerror="this.style.display=\'none\';" alt="" />' +
-        '</div>' +
-        '<div style="min-width:0; flex:1;">' +
-          '<div style="display:flex; align-items:center; gap:6px; margin-bottom:3px;">' +
-            '<span class="badge ' + (isClosed ? "badge-closed" : "badge-open") + '">' + (isClosed ? "CLOSED" : "OPEN") + '</span>' +
-            '<span style="font-size:12px; color:#6b7280;">#' + String(it.id).padStart(2, "0") + '</span>' +
+    grouped.order.forEach(function (roomName) {
+      var roomItems = grouped.groups[roomName];
+      var header = document.createElement("div");
+      header.className = "room-header";
+      header.innerHTML = '<span>' + roomName + '</span><span class="room-count">' + roomItems.length + '개</span>';
+      box.appendChild(header);
+
+      roomItems.forEach(function (it) {
+        var div = document.createElement("div");
+        div.className = "card item-row";
+        var isClosed = it.status === "CLOSED";
+        var photoUrl = getItemPhotoUrl(it);
+        div.innerHTML =
+          '<div class="thumb-wrap">' +
+            '<div class="thumb-fallback">📦</div>' +
+            '<img class="thumb" src="' + photoUrl + '" onerror="this.style.display=\'none\';" alt="" />' +
           '</div>' +
-          '<div style="font-weight:700; font-size:15px; color:#111827; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + it.name + '</div>' +
-          '<div style="font-size:12px; color:#6b7280; margin-top:2px;">최고 입찰: ' + (it.bidder || "없음") + '</div>' +
-        '</div>' +
-        '<div style="text-align:right; flex-shrink:0;">' +
-          '<div style="font-size:16px; font-weight:800; color:#007E5D;">' + Number(it.price).toLocaleString() + '원</div>' +
-          '<div style="font-size:11px; color:#6b7280; margin-top:2px;">상세/입찰</div>' +
-        '</div>';
-      div.addEventListener("click", function () { openModal(it.id); });
-      box.appendChild(div);
+          '<div style="min-width:0; flex:1;">' +
+            '<div style="display:flex; align-items:center; gap:6px; margin-bottom:3px;">' +
+              '<span class="badge ' + (isClosed ? "badge-closed" : "badge-open") + '">' + (isClosed ? "CLOSED" : "OPEN") + '</span>' +
+              '<span style="font-size:12px; color:#6b7280;">#' + String(it.id).padStart(2, "0") + '</span>' +
+            '</div>' +
+            '<div style="font-weight:700; font-size:15px; color:#111827; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' + it.name + '</div>' +
+            '<div style="font-size:12px; color:#6b7280; margin-top:2px;">최고 입찰: ' + (it.bidder || "없음") + '</div>' +
+          '</div>' +
+          '<div style="text-align:right; flex-shrink:0;">' +
+            '<div style="font-size:16px; font-weight:800; color:#007E5D;">' + Number(it.price).toLocaleString() + '원</div>' +
+            '<div style="font-size:11px; color:#6b7280; margin-top:2px;">상세/입찰</div>' +
+          '</div>';
+        div.addEventListener("click", function () { openModal(it.id); });
+        box.appendChild(div);
+      });
     });
   }
 
@@ -656,16 +702,35 @@
     }
   });
 
-  // 빠른 칩 & 수동 열기
+  // 빠른 칩 & 수동 열기 (방별 그룹핑)
   function renderQuickChips() {
     var box = document.getElementById("quickChips");
     box.innerHTML = "";
-    Object.values(items).slice(0, 12).forEach(function (it) {
-      var b = document.createElement("button");
-      b.className = "chip" + (it.status === "CLOSED" ? " closed" : "");
-      b.textContent = "#" + String(it.id).padStart(2, "0") + " " + it.name;
-      b.addEventListener("click", function () { openModal(it.id); });
-      box.appendChild(b);
+    var list = Object.values(items).slice(0, SLOT_COUNT);
+    var grouped = groupItemsByRoom(list);
+
+    grouped.order.forEach(function (roomName) {
+      var groupWrap = document.createElement("div");
+      groupWrap.className = "room-chip-group";
+
+      var title = document.createElement("div");
+      title.className = "room-chip-title";
+      title.textContent = roomName;
+      groupWrap.appendChild(title);
+
+      var chipRow = document.createElement("div");
+      chipRow.className = "grid-chips";
+
+      grouped.groups[roomName].forEach(function (it) {
+        var b = document.createElement("button");
+        b.className = "chip" + (it.status === "CLOSED" ? " closed" : "");
+        b.textContent = "#" + String(it.id).padStart(2, "0") + " " + it.name;
+        b.addEventListener("click", function () { openModal(it.id); });
+        chipRow.appendChild(b);
+      });
+
+      groupWrap.appendChild(chipRow);
+      box.appendChild(groupWrap);
     });
   }
 
@@ -705,6 +770,14 @@
     var it = items[id];
     document.getElementById("modalIdLabel").textContent = "ID #" + String(id).padStart(2, "0");
     document.getElementById("modalTitle").textContent = it.name;
+
+    var roomBadge = document.getElementById("modalRoomBadge");
+    if (it.room && it.room.trim()) {
+      roomBadge.textContent = it.room.trim();
+      roomBadge.style.display = "inline-block";
+    } else {
+      roomBadge.style.display = "none";
+    }
 
     var photoEl = document.getElementById("modalPhoto");
     photoEl.onerror = function () { photoEl.style.display = "none"; };
@@ -862,6 +935,9 @@
           '<input type="text" value="' + it.name.replace(/"/g, "&quot;") + '" class="name-in" placeholder="물건 이름" />' +
           '<input type="number" value="' + it.price + '" class="price-in" style="max-width:110px;" placeholder="가격" />' +
         '</div>' +
+        '<div class="row" style="flex-wrap:nowrap;">' +
+          '<input type="text" value="' + (it.room || "").replace(/"/g, "&quot;") + '" class="room-in" placeholder="방/위치 (예: 방 1, 방 2, 거실)" />' +
+        '</div>' +
         '<textarea class="desc-in" placeholder="물건 설명 (상태, 사이즈, 하자 등)">' + (it.desc || "") + '</textarea>' +
         '<div class="row">' +
           '<button class="btn btn-primary btn-sm save-btn">저장</button>' +
@@ -873,12 +949,14 @@
       div.querySelector(".save-btn").addEventListener("click", async function () {
         var nextName = div.querySelector(".name-in").value.trim() || it.name;
         var nextPrice = parseInt(div.querySelector(".price-in").value, 10) || it.price;
+        var nextRoom = div.querySelector(".room-in").value.trim();
         var nextDesc = div.querySelector(".desc-in").value.trim();
         it.name = nextName;
         it.price = nextPrice;
+        it.room = nextRoom;
         it.desc = nextDesc;
         try {
-          await patchItem(it.id, { name: nextName, price: nextPrice, desc: nextDesc });
+          await patchItem(it.id, { name: nextName, price: nextPrice, room: nextRoom, desc: nextDesc });
           renderQuickChips();
           alert("#" + it.id + " 저장됨 (전체 반영)");
         } catch (err) {
