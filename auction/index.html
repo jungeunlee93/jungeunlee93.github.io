@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>홈 경매 - ArUco 실시간 스캔 경매</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans KR -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- js-aruco2 (브라우저 기반 아루코 마커 검출) -->
+  <script src="https://cdn.jsdelivr.net/npm/js-aruco2@2.0.0/src/cv.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/js-aruco2@2.0.0/src/aruco.js"></script>
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans KR', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+    /* 인쇄 전용 스타일: A4 마커 시트만 깔끔하게 출력 */
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #000000 !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+      .print-only {
+        display: block !important;
+      }
+      #print-sheet-grid {
+        display: grid !important;
+        grid-template-columns: repeat(3, 1fr) !important;
+        gap: 14mm !important;
+        padding: 10mm !important;
+      }
+      .marker-card {
+        break-inside: avoid;
+        border: 1px dashed #cbd5e1 !important;
+        box-shadow: none !important;
+        padding: 6mm !important;
+        background: #ffffff !important;
+      }
+    }
+    /* 바텀 시트 애니메이션 */
+    .sheet-backdrop {
+      transition: opacity 0.2s ease;
+    }
+    .sheet-panel {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sheet-hidden .sheet-backdrop {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .sheet-hidden .sheet-panel {
+      transform: translateY(100%);
+    }
+    /* 스캔 라인 애니메이션 */
+    @keyframes scanline {
+      0% { top: 12%; opacity: 0.2; }
+      50% { top: 82%; opacity: 0.9; }
+      100% { top: 12%; opacity: 0.2; }
+    }
+    .animate-scanline {
+      animation: scanline 2.6s ease-in-out infinite;
+    }
+    /* 커스텀 스크롤바 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <!-- 상단 헤더 & 네비게이션 (인쇄 시 숨김) -->
+  <header class="no-print sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800">
+    <div class="max-w-3xl mx-auto px-4 pt-3 pb-2">
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-indigo-500 flex items-center justify-center shadow-lg shadow-indigo-500/30">
+            <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="3" y="3" width="6" height="6" rx="1" />
+              <rect x="15" y="3" width="6" height="6" rx="1" />
+              <rect x="3" y="15" width="6" height="6" rx="1" />
+              <rect x="10" y="10" width="4" height="4" rx="0.5" fill="currentColor" />
+              <path d="M15 15h6v6h-6z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-base font-bold leading-tight tracking-tight">홈 경매 LIVE</h1>
+            <div class="flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span id="db-mode-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span id="db-mode-label">로컬 데모 모드</span>
+            </div>
+          </div>
+        </div>
+        <!-- 닉네임 표시/변경 버튼 -->
+        <button id="nickname-badge-btn" class="px-3 py-1.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition">
+          <span class="text-slate-400">입찰자</span>
+          <span id="header-nickname" class="text-indigo-300 font-semibold">미설정</span>
+        </button>
+      </div>
+
+      <!-- 탭 네비게이션 -->
+      <nav class="grid grid-cols-3 gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        <button data-tab="scan" class="tab-btn py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>카메라 스캔</span>
+        </button>
+        <button data-tab="mybids" class="tab-btn py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-slate-400 hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+          <span>내 입찰</span>
+          <span id="mybids-count-badge" class="hidden px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-500 text-white">0</span>
+        </button>
+        <button data-tab="admin" class="tab-btn py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-slate-400 hover:text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>관리자</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- 메인 콘텐츠 영역 -->
+  <main class="flex-1 max-w-3xl w-full mx-auto px-4 py-4">
+
+    <!-- ================= TAB 1: 카메라 스캔 ================= -->
+    <section id="tab-scan" class="no-print space-y-4">
+      <!-- 카메라 뷰포트 카드 -->
+      <div class="relative w-full aspect-[4/5] sm:aspect-[16/10] bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl">
+        <video id="camera-video" class="w-full h-full object-cover" autoplay playsinline muted></video>
+        <canvas id="camera-canvas" class="hidden"></canvas>
+
+        <!-- 스캔 가이드 오버레이 -->
+        <div class="absolute inset-0 pointer-events-none flex flex-col items-center justify-center">
+          <div class="relative w-56 h-56 sm:w-64 sm:h-64 rounded-2xl border-2 border-indigo-400/70 shadow-[0_0_0_9999px_rgba(2,6,23,0.45)]">
+            <div class="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-indigo-400 rounded-tl-lg"></div>
+            <div class="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-indigo-400 rounded-tr-lg"></div>
+            <div class="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-indigo-400 rounded-bl-lg"></div>
+            <div class="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-indigo-400 rounded-br-lg"></div>
+            <div id="scanline" class="hidden absolute left-2 right-2 h-0.5 bg-indigo-400 shadow-[0_0_12px_rgba(129,140,248,0.9)] animate-scanline"></div>
+          </div>
+          <p id="camera-status-text" class="mt-4 px-3 py-1 rounded-full bg-slate-950/80 text-xs text-slate-200 border border-slate-700/80 backdrop-blur">
+            카메라를 켜서 아루코 마커를 비춰주세요
+          </p>
+        </div>
+
+        <!-- 카메라 미실행 시 중앙 시작 버튼 -->
+        <div id="camera-placeholder" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/95 p-6 text-center z-10">
+          <div class="w-16 h-16 rounded-2xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mb-4">
+            <svg class="w-8 h-8 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+              <circle cx="12" cy="13" r="3"/>
+            </svg>
+          </div>
+          <h2 class="text-base font-bold text-white mb-1">후면 카메라로 마커 스캔</h2>
+          <p class="text-xs text-slate-400 mb-5 max-w-xs leading-relaxed">
+            물건에 부착된 아루코 마커(ID 0~29)를 비추면<br/>실시간 경매 팝업이 자동으로 열립니다.
+          </p>
+          <button id="start-camera-btn" class="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-sm font-semibold shadow-lg shadow-indigo-600/30 transition">
+            카메라 스캔 시작하기
+          </button>
+        </div>
+
+        <!-- 카메라 제어 플로팅 버튼 (실행 중) -->
+        <div id="camera-controls" class="hidden absolute top-3 right-3 z-20 flex gap-2">
+          <button id="stop-camera-btn" class="px-3 py-1.5 rounded-lg bg-slate-900/85 hover:bg-slate-800 text-xs font-medium text-rose-300 border border-slate-700 backdrop-blur">
+            카메라 끄기
+          </button>
+        </div>
+      </div>
+
+      <!-- 하단 테스트용 마커 직접 선택 & 빠른 이동 -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-slate-100">테스트용 마커 직접 선택</h3>
+            <p class="text-xs text-slate-400">마커가 없어도 ID 0~29 경매 팝업을 바로 열 수 있어요.</p>
+          </div>
+          <button id="goto-mybids-btn" class="shrink-0 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-indigo-300 transition">
+            내 입찰 현황 →
+          </button>
+        </div>
+
+        <!-- 직접 번호 입력 -->
+        <form id="manual-marker-form" class="flex gap-2">
+          <input id="manual-marker-input" type="number" min="0" max="29" placeholder="마커 ID 입력 (0 ~ 29)" class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white transition">
+            팝업 열기
+          </button>
+        </form>
+
+        <!-- 빠른 선택 칩 (등록된 물건) -->
+        <div>
+          <p class="text-[11px] font-medium text-slate-400 mb-2">현재 등록된 물건 빠른 열기</p>
+          <div id="quick-marker-chips" class="flex flex-wrap gap-2"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 2: 내 입찰 현황 ================= -->
+    <section id="tab-mybids" class="no-print hidden space-y-4">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-bold text-white">내 입찰 현황</h2>
+          <p class="text-xs text-slate-400 mt-0.5">
+            현재 닉네임: <span id="mybids-nickname-label" class="text-indigo-300 font-semibold">미설정</span>
+          </p>
+        </div>
+        <button id="mybids-change-nick-btn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200">
+          닉네임 변경
+        </button>
+      </div>
+
+      <div id="mybids-list" class="space-y-3"></div>
+    </section>
+
+    <!-- ================= TAB 3: 관리자 대시보드 ================= -->
+    <section id="tab-admin" class="no-print hidden space-y-4">
+      <!-- Firebase 연동 설정 카드 -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-bold text-white">실시간 동기화 설정 (Firebase / 로컬)</h2>
+            <p class="text-xs text-slate-400 mt-0.5">설정하지 않으면 현재 브라우저의 <code class="text-indigo-300">localStorage</code> 데모 모드로 동작합니다.</p>
+          </div>
+          <span id="admin-db-badge" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">로컬 모드</span>
+        </div>
+
+        <details class="group">
+          <summary class="cursor-pointer text-xs font-semibold text-indigo-300 hover:text-indigo-200 select-none">
+            Firebase Realtime Database 연결 설정 열기/닫기
+          </summary>
+          <div class="mt-3 space-y-2.5 pt-3 border-t border-slate-800">
+            <input id="fb-apiKey" type="text" placeholder="apiKey" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+            <input id="fb-databaseURL" type="text" placeholder="databaseURL (예: https://my-project-default-rtdb.firebaseio.com)" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+            <input id="fb-projectId" type="text" placeholder="projectId" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+            <div class="flex flex-wrap gap-2 pt-1">
+              <button id="fb-save-btn" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Firebase 연결 저장</button>
+              <button id="fb-clear-btn" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 border border-slate-700">로컬 모드로 복귀</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- 전체 제어 & 일괄 등록 -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-white">경매 전체 제어</h2>
+            <p class="text-xs text-slate-400">마커 ID 0~29 슬롯을 한 번에 마감하거나 열 수 있습니다.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button id="bulk-open-btn" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition">전체 일괄 오픈</button>
+            <button id="bulk-close-btn" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white transition">전체 일괄 마감</button>
+            <button id="open-print-view-btn" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white transition">A4 마커 시트 인쇄</button>
+          </div>
+        </div>
+
+        <!-- CSV / JSON 가져오기 -->
+        <div class="pt-3 border-t border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-300">CSV / JSON 일괄 등록</span>
+            <button id="export-json-btn" class="text-[11px] font-medium text-indigo-300 hover:underline">현재 데이터 JSON 복사</button>
+          </div>
+          <textarea id="bulk-import-text" rows="3" placeholder='JSON 배열 예: [{"id":0,"name":"위스키 잔","desc":"새상품","startPrice":10000,"step":1000}] 또는 CSV: id,물건명,설명,시작가,호가단위' class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"></textarea>
+          <div class="flex gap-2">
+            <button id="bulk-import-btn" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white">가져오기 적용</button>
+            <button id="reset-demo-btn" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-400">데모 데이터 초기화</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 마커 ID 0~29 슬롯 리스트 -->
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between px-1">
+          <h3 class="text-sm font-bold text-slate-200">마커 슬롯 관리 (ID 0 ~ 29)</h3>
+          <span id="admin-summary-count" class="text-xs text-slate-400"></span>
+        </div>
+        <div id="admin-slots-list" class="space-y-2.5"></div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 4: A4 마커 시트 생성기 (인쇄용) ================= -->
+    <section id="tab-print" class="hidden space-y-4">
+      <div class="no-print bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-white">A4 인쇄용 아루코 마커 시트 (#00 ~ #29)</h2>
+          <p class="text-xs text-slate-400 mt-0.5">무광 용지에 인쇄해 흰 여백(Quiet Zone)을 남기고 잘라 부착하세요.</p>
+        </div>
+        <div class="flex gap-2">
+          <button id="back-to-admin-btn" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200">관리자로 돌아가기</button>
+          <button id="window-print-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white">인쇄하기 (A4)</button>
+        </div>
+      </div>
+
+      <div id="print-sheet-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-4 bg-white text-slate-900 p-4 rounded-2xl"></div>
+    </section>
+
+  </main>
+
+  <!-- ================= 경매 팝업 (바텀 시트) ================= -->
+  <div id="auction-sheet" class="no-print sheet-hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center">
+    <div id="sheet-backdrop" class="sheet-backdrop absolute inset-0 bg-slate-950/75 backdrop-blur-sm"></div>
+    <div class="sheet-panel relative w-full sm:max-w-md bg-slate-900 border-t sm:border border-slate-700 rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <!-- 상단 바 & 닫기 -->
+      <div class="flex items-start justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2">
+          <span id="sheet-marker-id" class="px-2.5 py-1 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 text-xs font-bold">#00</span>
+          <span id="sheet-status-badge" class="px-2.5 py-1 rounded-lg text-xs font-bold">진행 중</span>
+        </div>
+        <button id="sheet-close-btn" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 text-lg leading-none" aria-label="닫기">&times;</button>
+      </div>
+
+      <!-- 물건 정보 -->
+      <div class="mb-4">
+        <h3 id="sheet-item-name" class="text-xl font-extrabold text-white tracking-tight">물건명</h3>
+        <p id="sheet-item-desc" class="text-sm text-slate-400 mt-1 leading-relaxed">설명</p>
+      </div>
+
+      <!-- 마감 오버레이 배지 -->
+      <div id="sheet-closed-banner" class="hidden mb-4 p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-center">
+        <div class="text-xs font-bold text-rose-300 uppercase tracking-wider mb-1">낙찰 종료</div>
+        <div id="sheet-winner-text" class="text-base font-extrabold text-white">낙찰자: - / 금액: 0원</div>
+      </div>
+
+      <!-- 현재 최고가 박스 -->
+      <div class="bg-slate-950 border border-slate-800 rounded-2xl p-4 mb-4 flex items-center justify-between">
+        <div>
+          <div class="text-[11px] font-medium text-slate-400">현재 최고가</div>
+          <div id="sheet-current-price" class="text-2xl font-extrabold text-emerald-400 tracking-tight mt-0.5">0원</div>
+        </div>
+        <div class="text-right">
+          <div class="text-[11px] font-medium text-slate-400">최고 입찰자</div>
+          <div id="sheet-highest-bidder" class="text-sm font-bold text-white mt-0.5">입찰 없음</div>
+        </div>
+      </div>
+
+      <!-- 입찰 영역 -->
+      <div id="sheet-bid-area" class="space-y-3">
+        <!-- 닉네임 입력 -->
+        <div>
+          <label class="block text-[11px] font-medium text-slate-400 mb-1">내 닉네임 (최초 1회 저장)</label>
+          <input id="sheet-nickname-input" type="text" maxlength="16" placeholder="예: 민성, 지수" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <!-- 빠른 호가 단위 버튼 -->
+        <div>
+          <label class="block text-[11px] font-medium text-slate-400 mb-1.5">빠른 입찰</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button data-add="1000" class="quick-bid-btn py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-xs font-bold text-white transition">+1,000원</button>
+            <button data-add="5000" class="quick-bid-btn py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-xs font-bold text-white transition">+5,000원</button>
+            <button data-add="10000" class="quick-bid-btn py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-xs font-bold text-white transition">+10,000원</button>
+          </div>
+        </div>
+
+        <!-- 직접 금액 입력 입찰 -->
+        <form id="custom-bid-form" class="flex gap-2">
+          <input id="custom-bid-input" type="number" step="100" placeholder="직접 입찰 금액 입력 (원)" class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <button type="submit" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-sm font-bold text-white transition">
+            입찰
+          </button>
+        </form>
+      </div>
+
+      <!-- 최근 입찰 로그 -->
+      <div class="mt-4 pt-3 border-t border-slate-800">
+        <div class="text-[11px] font-semibold text-slate-400 mb-2">최근 입찰 내역</div>
+        <div id="sheet-bid-history" class="space-y-1.5 max-h-28 overflow-y-auto text-xs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 닉네임 설정 모달 -->
+  <div id="nickname-modal" class="no-print hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+    <div class="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-2xl p-5 space-y-4 shadow-2xl">
+      <h3 class="text-base font-bold text-white">입찰 닉네임 설정</h3>
+      <input id="modal-nickname-input" type="text" maxlength="16" placeholder="닉네임 입력" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500" />
+      <div class="flex gap-2 justify-end">
+        <button id="modal-nick-cancel" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300">취소</button>
+        <button id="modal-nick-save" class="px-4 py-2 rounded-xl bg-indigo-600 text-xs font-bold text-white">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast-container" class="no-print fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] pointer-events-none space-y-2 w-[90%] max-w-sm"></div>
+
+  <!-- Firebase SDK (필요 시 동적 연결) -->
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+    import { getDatabase, ref, onValue, set, runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+
+    window.__FIREBASE_SDK__ = { initializeApp, getDatabase, ref, onValue, set, runTransaction };
+    window.dispatchEvent(new Event('firebase-sdk-ready'));
+  </script>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 1. 상수 및 기본 데모 데이터 (ID 0 ~ 29)
+      // ============================================================
+      const TOTAL_SLOTS = 30;
+      const STORAGE_KEY_ITEMS = 'home_auction_items_v1';
+      const STORAGE_KEY_NICK = 'home_auction_nickname_v1';
+      const STORAGE_KEY_FB = 'home_auction_firebase_cfg_v1';
+
+      function createDefaultItems() {
+        const defaults = [
+          { id: 0, name: '빈티지 위스키 잔 세트 (2P)', desc: '거실 장식장에 보관하던 거의 새 상품. 묵직한 바닥 커팅이 매력적입니다.', startPrice: 15000, step: 1000, status: 'OPEN' },
+          { id: 1, name: '원목 침대 협탁', desc: '따뜻한 오크 컬러 미니 협탁. 생활 기스 아주 약간 있습니다.', startPrice: 20000, step: 2000, status: 'OPEN' },
+          { id: 2, name: '캠핑용 충전식 무드등', desc: '3단계 밝기 조절 가능, USB-C 충전 케이블 포함.', startPrice: 10000, step: 1000, status: 'OPEN' },
+          { id: 3, name: '핸드드립 구스넥 주전자', desc: '매트 블랙 600ml, 가스/인덕션 겸용.', startPrice: 12000, step: 1000, status: 'OPEN' },
+          { id: 4, name: '북유럽풍 도자기 화병', desc: '높이 22cm 화이트 매트 텍스처. 드라이플라워와 잘 어울려요.', startPrice: 8000, step: 1000, status: 'OPEN' },
+          { id: 5, name: '미니 블루투스 스피커', desc: '방 안에서 듣기 좋은 컴팩트 사이즈. 배터리 상태 최상.', startPrice: 18000, step: 1000, status: 'OPEN' }
+        ];
+        const map = {};
+        for (let i = 0; i < TOTAL_SLOTS; i++) {
+          const found = defaults.find(d => d.id === i);
+          if (found) {
+            map[i] = {
+              id: i,
+              name: found.name,
+              desc: found.desc,
+              startPrice: found.startPrice,
+              currentPrice: found.startPrice,
+              step: found.step,
+              highestBidder: '',
+              status: found.status,
+              bids: []
+            };
+          } else {
+            map[i] = {
+              id: i,
+              name: '',
+              desc: '',
+              startPrice: 0,
+              currentPrice: 0,
+              step: 1000,
+              highestBidder: '',
+              status: 'OPEN',
+              bids: []
+            };
+          }
+        }
+        return map;
+      }
+
+      // ============================================================
+      // 2. 상태 관리 (로컬 모드 / Firebase 모드)
+      // ============================================================
+      let items = {};
+      let activeMarkerId = null; // 현재 열린 바텀 시트의 마커 ID (사용자 X 전까지 고정)
+      let myNickname = localStorage.getItem(STORAGE_KEY_NICK) || '';
+      let isFirebaseMode = false;
+      let fbDb = null;
+
+      // DOM 참조
+      const elHeaderNick = document.getElementById('header-nickname');
+      const elDbDot = document.getElementById('db-mode-dot');
+      const elDbLabel = document.getElementById('db-mode-label');
+      const elAdminDbBadge = document.getElementById('admin-db-badge');
+      const elMyBidsBadge = document.getElementById('mybids-count-badge');
+
+      // 토스트 알림 (alert 대신 사용)
+      function showToast(msg, type = 'info') {
+        const container = document.getElementById('toast-container');
+        const colors = {
+          info: 'bg-slate-800 border-slate-600 text-white',
+          success: 'bg-emerald-600 border-emerald-400 text-white',
+          error: 'bg-rose-600 border-rose-400 text-white'
+        };
+        const div = document.createElement('div');
+        div.className = `px-4 py-2.5 rounded-xl border text-xs font-semibold text-center shadow-xl transition-all duration-200 ${colors[type] || colors.info}`;
+        div.textContent = msg;
+        container.appendChild(div);
+        setTimeout(() => {
+          div.style.opacity = '0';
+          setTimeout(() => div.remove(), 220);
+        }, 2400);
+      }
+
+      function formatKRW(num) {
+        return (Number(num) || 0).toLocaleString('ko-KR') + '원';
+      }
+
+      function loadLocalItems() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY_ITEMS);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') return parsed;
+          }
+        } catch (e) {}
+        const def = createDefaultItems();
+        localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(def));
+        return def;
+      }
+
+      function saveLocalItems() {
+        localStorage.setItem(STORAGE_KEY_ITEMS, JSON.stringify(items));
+      }
+
+      function syncAllViews() {
+        renderNicknameUI();
+        renderQuickMarkerChips();
+        renderMyBids();
+        renderAdminSlots();
+        if (activeMarkerId !== null && items[activeMarkerId]) {
+          renderAuctionSheet(activeMarkerId);
+        }
+      }
+
+      function setDbModeUI(connected) {
+        isFirebaseMode = connected;
+        if (connected) {
+          elDbDot.className = 'w-2 h-2 rounded-full bg-indigo-400 animate-pulse';
+          elDbLabel.textContent = 'Firebase 실시간 연동';
+          elAdminDbBadge.textContent = 'Firebase 연결됨';
+          elAdminDbBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30';
+        } else {
+          elDbDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+          elDbLabel.textContent = '로컬 데모 모드';
+          elAdminDbBadge.textContent = '로컬 모드';
+          elAdminDbBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        }
+      }
+
+      function connectFirebaseIfConfigured() {
+        const raw = localStorage.getItem(STORAGE_KEY_FB);
+        if (!raw) {
+          items = loadLocalItems();
+          setDbModeUI(false);
+          syncAllViews();
+          return;
+        }
+        try {
+          const cfg = JSON.parse(raw);
+          document.getElementById('fb-apiKey').value = cfg.apiKey || '';
+          document.getElementById('fb-databaseURL').value = cfg.databaseURL || '';
+          document.getElementById('fb-projectId').value = cfg.projectId || '';
+
+          if (!cfg.databaseURL || !window.__FIREBASE_SDK__) {
+            items = loadLocalItems();
+            setDbModeUI(false);
+            syncAllViews();
+            return;
+          }
+          const { initializeApp, getDatabase, ref, onValue, set } = window.__FIREBASE_SDK__;
+          const app = initializeApp(cfg, 'home-auction-app-' + Date.now());
+          fbDb = getDatabase(app);
+          const itemsRef = ref(fbDb, 'items');
+          onValue(itemsRef, (snap) => {
+            const val = snap.val();
+            if (val) {
+              items = val;
+              // bids 배열 보정
+              for (let i = 0; i < TOTAL_SLOTS; i++) {
+                if (!items[i]) items[i] = { id: i, name: '', desc: '', startPrice: 0, currentPrice: 0, step: 1000, highestBidder: '', status: 'OPEN', bids: [] };
+                if (!Array.isArray(items[i].bids)) items[i].bids = items[i].bids ? Object.values(items[i].bids) : [];
+              }
+            } else {
+              items = createDefaultItems();
+              set(itemsRef, items);
+            }
+            setDbModeUI(true);
+            syncAllViews();
+          }, (err) => {
+            console.error(err);
+            showToast('Firebase 연결 실패: 로컬 모드로 동작합니다', 'error');
+            items = loadLocalItems();
+            setDbModeUI(false);
+            syncAllViews();
+          });
+        } catch (e) {
+          items = loadLocalItems();
+          setDbModeUI(false);
+          syncAllViews();
+        }
+      }
+
+      // 다른 탭과 로컬 모드 실시간 동기화
+      window.addEventListener('storage', (e) => {
+        if (!isFirebaseMode && e.key === STORAGE_KEY_ITEMS) {
+          items = loadLocalItems();
+          syncAllViews();
+        }
+      });
+
+      // ============================================================
+      // 3. 닉네임 관리
+      // ============================================================
+      function renderNicknameUI() {
+        elHeaderNick.textContent = myNickname || '미설정';
+        document.getElementById('mybids-nickname-label').textContent = myNickname || '미설정';
+        document.getElementById('sheet-nickname-input').value = myNickname || '';
+      }
+
+      function saveNickname(name) {
+        const clean = (name || '').trim();
+        if (!clean) return false;
+        myNickname = clean;
+        localStorage.setItem(STORAGE_KEY_NICK, myNickname);
+        renderNicknameUI();
+        renderMyBids();
+        return true;
+      }
+
+      const nickModal = document.getElementById('nickname-modal');
+      const modalNickInput = document.getElementById('modal-nickname-input');
+      function openNicknameModal() {
+        modalNickInput.value = myNickname;
+        nickModal.classList.remove('hidden');
+        setTimeout(() => modalNickInput.focus(), 50);
+      }
+      document.getElementById('nickname-badge-btn').addEventListener('click', openNicknameModal);
+      document.getElementById('mybids-change-nick-btn').addEventListener('click', openNicknameModal);
+      document.getElementById('modal-nick-cancel').addEventListener('click', () => nickModal.classList.add('hidden'));
+      document.getElementById('modal-nick-save').addEventListener('click', () => {
+        if (saveNickname(modalNickInput.value)) {
+          nickModal.classList.add('hidden');
+          showToast(`입찰자 닉네임이 '${myNickname}'(으)로 설정되었습니다`, 'success');
+        } else {
+          showToast('닉네임을 입력해 주세요', 'error');
+        }
+      });
+
+      // ============================================================
+      // 4. 탭 전환
+      // ============================================================
+      const tabSections = {
+        scan: document.getElementById('tab-scan'),
+        mybids: document.getElementById('tab-mybids'),
+        admin: document.getElementById('tab-admin'),
+        print: document.getElementById('tab-print')
+      };
+
+      function switchTab(tabName) {
+        Object.entries(tabSections).forEach(([k, sec]) => {
+          sec.classList.toggle('hidden', k !== tabName);
+        });
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+          const isActive = btn.dataset.tab === tabName;
+          btn.className = isActive
+            ? 'tab-btn py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow'
+            : 'tab-btn py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center justify-center gap-1.5 text-slate-400 hover:text-white';
+        });
+        if (tabName === 'print') {
+          renderPrintSheet();
+        }
+      }
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+      document.getElementById('goto-mybids-btn').addEventListener('click', () => switchTab('mybids'));
+      document.getElementById('open-print-view-btn').addEventListener('click', () => switchTab('print'));
+      document.getElementById('back-to-admin-btn').addEventListener('click', () => switchTab('admin'));
+
+      // ============================================================
+      // 5. 카메라 & 아루코 마커 검출 (js-aruco2)
+      // ============================================================
+      let videoStream = null;
+      let scanTimer = null;
+      let arucoDetector = null;
+      const videoEl = document.getElementById('camera-video');
+      const canvasEl = document.getElementById('camera-canvas');
+      const ctx = canvasEl.getContext('2d', { willReadFrequently: true });
+      const camPlaceholder = document.getElementById('camera-placeholder');
+      const camControls = document.getElementById('camera-controls');
+      const camStatusText = document.getElementById('camera-status-text');
+      const scanlineEl = document.getElementById('scanline');
+
+      async function startCamera() {
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            showToast('이 브라우저에서는 카메라를 지원하지 않습니다. 하단 테스트 버튼을 이용해 주세요.', 'error');
+            return;
+          }
+          videoStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false
+          });
+          videoEl.srcObject = videoStream;
+          await videoEl.play();
+          camPlaceholder.classList.add('hidden');
+          camControls.classList.remove('hidden');
+          scanlineEl.classList.remove('hidden');
+          camStatusText.textContent = '아루코 마커(ID 0~29)를 찾는 중...';
+
+          if (window.AR && window.AR.Detector) {
+            arucoDetector = new window.AR.Detector();
+          }
+
+          if (scanTimer) clearInterval(scanTimer);
+          scanTimer = setInterval(scanFrame, 250);
+        } catch (err) {
+          console.error(err);
+          showToast('카메라 권한이 필요합니다. 하단 테스트 버튼으로 체험할 수 있어요.', 'error');
+        }
+      }
+
+      function stopCamera() {
+        if (scanTimer) {
+          clearInterval(scanTimer);
+          scanTimer = null;
+        }
+        if (videoStream) {
+          videoStream.getTracks().forEach(t => t.stop());
+          videoStream = null;
+        }
+        videoEl.srcObject = null;
+        camPlaceholder.classList.remove('hidden');
+        camControls.classList.add('hidden');
+        scanlineEl.classList.add('hidden');
+        camStatusText.textContent = '카메라를 켜서 아루코 마커를 비춰주세요';
+      }
+
+      function scanFrame() {
+        // 팝업이 이미 열려 있으면 깜빡임 방지를 위해 새 마커 자동 오픈을 잠시 홀드
+        if (activeMarkerId !== null) return;
+        if (!videoEl.videoWidth || !videoEl.videoHeight || !arucoDetector) return;
+
+        canvasEl.width = 320;
+        canvasEl.height = Math.round(320 * (videoEl.videoHeight / videoEl.videoWidth));
+        ctx.drawImage(videoEl, 0, 0, canvasEl.width, canvasEl.height);
+        try {
+          const imageData = ctx.getImageData(0, 0, canvasEl.width, canvasEl.height);
+          const markers = arucoDetector.detect(imageData);
+          if (markers && markers.length > 0) {
+            // 가장 큰(가까운) 마커 선택
+            let best = markers[0];
+            let bestArea = 0;
+            for (const m of markers) {
+              const c = m.corners;
+              const area = Math.abs(
+                (c[0].x * c[1].y - c[1].x * c[0].y) +
+                (c[1].x * c[2].y - c[2].x * c[1].y) +
+                (c[2].x * c[3].y - c[3].x * c[2].y) +
+                (c[3].x * c[0].y - c[0].x * c[3].y)
+              );
+              if (area > bestArea) {
+                bestArea = area;
+                best = m;
+              }
+            }
+            const detectedId = best.id % TOTAL_SLOTS;
+            camStatusText.textContent = `마커 #${String(detectedId).padStart(2, '0')} 인식됨!`;
+            openAuctionSheet(detectedId);
+          }
+        } catch (e) {}
+      }
+
+      document.getElementById('start-camera-btn').addEventListener('click', startCamera);
+      document.getElementById('stop-camera-btn').addEventListener('click', stopCamera);
+
+      // 수동 마커 열기
+      document.getElementById('manual-marker-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const val = parseInt(document.getElementById('manual-marker-input').value, 10);
+        if (Number.isNaN(val) || val < 0 || val >= TOTAL_SLOTS) {
+          showToast('0부터 29 사이의 마커 번호를 입력해 주세요', 'error');
+          return;
+        }
+        openAuctionSheet(val);
+      });
+
+      function renderQuickMarkerChips() {
+        const container = document.getElementById('quick-marker-chips');
+        container.innerHTML = '';
+        const list = Object.values(items).filter(it => it && it.name);
+        if (list.length === 0) {
+          container.innerHTML = '<span class="text-xs text-slate-500">등록된 물건이 없습니다. 관리자 탭에서 추가해 주세요.</span>';
+          return;
+        }
+        list.forEach(it => {
+          const btn = document.createElement('button');
+          const closed = it.status === 'CLOSED';
+          btn.className = `px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition ${
+            closed
+              ? 'bg-slate-800/60 border-slate-700 text-slate-400 hover:bg-slate-800'
+              : 'bg-slate-950 border-slate-700 text-slate-200 hover:border-indigo-500 hover:text-indigo-200'
+          }`;
+          btn.innerHTML = `<span class="font-bold text-indigo-400">#${String(it.id).padStart(2, '0')}</span><span>${it.name}</span>${closed ? '<span class="text-[10px] text-rose-400">마감</span>' : ''}`;
+          btn.addEventListener('click', () => openAuctionSheet(it.id));
+          container.appendChild(btn);
+        });
+      }
+
+      // ============================================================
+      // 6. 경매 팝업 (바텀 시트) & 입찰 로직
+      // ============================================================
+      const sheetEl = document.getElementById('auction-sheet');
+
+      function openAuctionSheet(id) {
+        activeMarkerId = id;
+        renderAuctionSheet(id);
+        sheetEl.classList.remove('sheet-hidden');
+      }
+
+      function closeAuctionSheet() {
+        sheetEl.classList.add('sheet-hidden');
+        activeMarkerId = null;
+        if (videoStream) {
+          camStatusText.textContent = '아루코 마커(ID 0~29)를 찾는 중...';
+        }
+      }
+
+      document.getElementById('sheet-close-btn').addEventListener('click', closeAuctionSheet);
+      document.getElementById('sheet-backdrop').addEventListener('click', closeAuctionSheet);
+
+      function renderAuctionSheet(id) {
+        const it = items[id] || { id, name: '', desc: '', startPrice: 0, currentPrice: 0, step: 1000, highestBidder: '', status: 'OPEN', bids: [] };
+        const isClosed = it.status === 'CLOSED';
+        document.getElementById('sheet-marker-id').textContent = `#${String(id).padStart(2, '0')}`;
+        const statusBadge = document.getElementById('sheet-status-badge');
+        statusBadge.textContent = isClosed ? '마감됨' : '진행 중';
+        statusBadge.className = isClosed
+          ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30'
+          : 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+
+        document.getElementById('sheet-item-name').textContent = it.name || `빈 슬롯 (마커 #${String(id).padStart(2, '0')})`;
+        document.getElementById('sheet-item-desc').textContent = it.desc || (it.name ? '상세 설명이 없습니다.' : '관리자 탭에서 이 마커에 물건을 등록해 주세요.');
+        document.getElementById('sheet-current-price').textContent = formatKRW(it.currentPrice || it.startPrice || 0);
+        document.getElementById('sheet-highest-bidder').textContent = it.highestBidder || '입찰 없음';
+
+        const closedBanner = document.getElementById('sheet-closed-banner');
+        const winnerText = document.getElementById('sheet-winner-text');
+        const bidArea = document.getElementById('sheet-bid-area');
+
+        if (isClosed) {
+          closedBanner.classList.remove('hidden');
+          winnerText.textContent = `낙찰자: ${it.highestBidder || '유찰'} / 금액: ${formatKRW(it.currentPrice || 0)}`;
+          bidArea.querySelectorAll('button, input').forEach(el => el.disabled = true);
+          bidArea.classList.add('opacity-50', 'pointer-events-none');
+        } else if (!it.name) {
+          closedBanner.classList.add('hidden');
+          bidArea.querySelectorAll('button, input').forEach(el => el.disabled = true);
+          bidArea.classList.add('opacity-50', 'pointer-events-none');
+        } else {
+          closedBanner.classList.add('hidden');
+          bidArea.querySelectorAll('button, input').forEach(el => el.disabled = false);
+          bidArea.classList.remove('opacity-50', 'pointer-events-none');
+        }
+
+        // 최근 입찰 내역
+        const histEl = document.getElementById('sheet-bid-history');
+        const bids = Array.isArray(it.bids) ? [...it.bids].reverse().slice(0, 6) : [];
+        if (bids.length === 0) {
+          histEl.innerHTML = '<div class="text-slate-500">아직 입찰 내역이 없습니다. 첫 입찰자가 되어보세요!</div>';
+        } else {
+          histEl.innerHTML = bids.map((b, idx) => `
+            <div class="flex items-center justify-between py-1 px-2 rounded-lg ${idx === 0 ? 'bg-indigo-500/10 text-indigo-200' : 'text-slate-400'}">
+              <span>${b.bidder}</span>
+              <span class="font-semibold">${formatKRW(b.price)}</span>
+            </div>
+          `).join('');
+        }
+      }
+
+      async function placeBid(id, newPrice) {
+        const nickInput = document.getElementById('sheet-nickname-input').value;
+        if (!saveNickname(nickInput)) {
+          showToast('입찰하려면 닉네임을 먼저 입력해 주세요', 'error');
+          document.getElementById('sheet-nickname-input').focus();
+          return;
+        }
+        const price = Number(newPrice);
+        if (!price || price <= 0) {
+          showToast('유효한 입찰 금액을 입력해 주세요', 'error');
+          return;
+        }
+
+        if (isFirebaseMode && fbDb && window.__FIREBASE_SDK__) {
+          const { ref, runTransaction } = window.__FIREBASE_SDK__;
+          const itemRef = ref(fbDb, `items/${id}`);
+          try {
+            const res = await runTransaction(itemRef, (curr) => {
+              if (!curr || curr.status === 'CLOSED') return;
+              if (price <= (curr.currentPrice || 0)) return;
+              curr.currentPrice = price;
+              curr.highestBidder = myNickname;
+              if (!Array.isArray(curr.bids)) curr.bids = [];
+              curr.bids.push({ bidder: myNickname, price, ts: Date.now() });
+              return curr;
+            });
+            if (res.committed) {
+              showToast(`${formatKRW(price)} 입찰 완료!`, 'success');
+              document.getElementById('custom-bid-input').value = '';
+            } else {
+              showToast('현재 최고가보다 높은 금액으로 입찰해 주세요 (또는 마감됨)', 'error');
+            }
+          } catch (e) {
+            showToast('입찰 처리 중 오류가 발생했습니다', 'error');
+          }
+        } else {
+          const it = items[id];
+          if (!it || it.status === 'CLOSED') {
+            showToast('이미 마감된 경매입니다', 'error');
+            return;
+          }
+          if (price <= (it.currentPrice || 0)) {
+            showToast(`현재 최고가(${formatKRW(it.currentPrice)})보다 높은 금액이어야 합니다`, 'error');
+            return;
+          }
+          it.currentPrice = price;
+          it.highestBidder = myNickname;
+          if (!Array.isArray(it.bids)) it.bids = [];
+          it.bids.push({ bidder: myNickname, price, ts: Date.now() });
+          saveLocalItems();
+          syncAllViews();
+          document.getElementById('custom-bid-input').value = '';
+          showToast(`${formatKRW(price)} 입찰 완료!`, 'success');
+        }
+      }
+
+      document.querySelectorAll('.quick-bid-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (activeMarkerId === null) return;
+          const add = Number(btn.dataset.add);
+          const curr = items[activeMarkerId]?.currentPrice || 0;
+          placeBid(activeMarkerId, curr + add);
+        });
+      });
+
+      document.getElementById('custom-bid-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (activeMarkerId === null) return;
+        const val = parseInt(document.getElementById('custom-bid-input').value, 10);
+        placeBid(activeMarkerId, val);
+      });
+
+      // ============================================================
+      // 7. 내 입찰 현황
+      // ============================================================
+      function renderMyBids() {
+        const listEl = document.getElementById('mybids-list');
+        if (!myNickname) {
+          elMyBidsBadge.classList.add('hidden');
+          listEl.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-sm text-slate-400">닉네임을 설정하고 경매에 입찰하면 이곳에서 우세/역전 여부를 확인할 수 있어요.</div>`;
+          return;
+        }
+        const participated = Object.values(items).filter(it => {
+          if (!it || !Array.isArray(it.bids)) return false;
+          return it.bids.some(b => b.bidder === myNickname);
+        });
+        if (participated.length === 0) {
+          elMyBidsBadge.classList.add('hidden');
+          listEl.innerHTML = `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-sm text-slate-400">아직 입찰한 물건이 없습니다. 마커를 스캔해 참여해 보세요!</div>`;
+          return;
+        }
+        elMyBidsBadge.textContent = participated.length;
+        elMyBidsBadge.classList.remove('hidden');
+
+        listEl.innerHTML = participated.map(it => {
+          const isLeading = it.highestBidder === myNickname;
+          const isClosed = it.status === 'CLOSED';
+          let badge = '';
+          if (isClosed) {
+            badge = isLeading
+              ? '<span class="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">낙찰 성공!</span>'
+              : '<span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-400 text-[11px] font-bold">마감</span>';
+          } else {
+            badge = isLeading
+              ? '<span class="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">우세 (최고가)</span>'
+              : '<span class="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[11px] font-bold">역전됨!</span>';
+          }
+          return `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="text-xs font-bold text-indigo-400">#${String(it.id).padStart(2, '0')}</span>
+                  ${badge}
+                </div>
+                <div class="text-sm font-bold text-white truncate">${it.name || '이름 없음'}</div>
+                <div class="text-xs text-slate-400 mt-0.5">현재가 <span class="text-slate-200 font-semibold">${formatKRW(it.currentPrice)}</span> · 최고 ${it.highestBidder || '-'}</div>
+              </div>
+              <button data-open-id="${it.id}" class="shrink-0 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white">열기</button>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-open-id]').forEach(btn => {
+          btn.addEventListener('click', () => openAuctionSheet(Number(btn.dataset.openId)));
+        });
+      }
+
+      // ============================================================
+      // 8. 관리자 대시보드 (ID 0 ~ 29)
+      // ============================================================
+      async function persistAllItems() {
+        if (isFirebaseMode && fbDb && window.__FIREBASE_SDK__) {
+          const { ref, set } = window.__FIREBASE_SDK__;
+          await set(ref(fbDb, 'items'), items);
+        } else {
+          saveLocalItems();
+          syncAllViews();
+        }
+      }
+
+      function renderAdminSlots() {
+        const container = document.getElementById('admin-slots-list');
+        const filledCount = Object.values(items).filter(it => it && it.name).length;
+        const openCount = Object.values(items).filter(it => it && it.name && it.status === 'OPEN').length;
+        document.getElementById('admin-summary-count').textContent = `등록 ${filledCount} / 진행 중 ${openCount}`;
+
+        container.innerHTML = '';
+        for (let i = 0; i < TOTAL_SLOTS; i++) {
+          const it = items[i] || { id: i, name: '', desc: '', startPrice: 0, currentPrice: 0, step: 1000, highestBidder: '', status: 'OPEN', bids: [] };
+          const isClosed = it.status === 'CLOSED';
+          const card = document.createElement('div');
+          card.className = 'bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-2.5';
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-md bg-slate-800 text-indigo-300 text-xs font-bold">#${String(i).padStart(2, '0')}</span>
+                <span class="text-xs font-bold ${isClosed ? 'text-rose-400' : 'text-emerald-400'}">${isClosed ? 'CLOSED' : 'OPEN'}</span>
+                <span class="text-[11px] text-slate-400">현재 ${formatKRW(it.currentPrice || 0)} (${it.highestBidder || '없음'})</span>
+              </div>
+              <button data-toggle-status="${i}" class="px-3 py-1 rounded-lg text-[11px] font-bold transition ${
+                isClosed ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-rose-600 hover:bg-rose-500 text-white'
+              }">${isClosed ? '재오픈' : '마감'}</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input data-field="name" data-id="${i}" value="${(it.name || '').replace(/"/g, '&quot;')}" placeholder="물건명 (비워두면 빈 슬롯)" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+              <input data-field="desc" data-id="${i}" value="${(it.desc || '').replace(/"/g, '&quot;')}" placeholder="간단한 설명" class="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-[11px] text-slate-400 shrink-0">시작가</label>
+              <input data-field="startPrice" data-id="${i}" type="number" value="${it.startPrice || 0}" class="w-28 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+              <label class="text-[11px] text-slate-400 shrink-0">호가</label>
+              <input data-field="step" data-id="${i}" type="number" value="${it.step || 1000}" class="w-24 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white" />
+              <button data-save-slot="${i}" class="ml-auto px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">저장</button>
+            </div>
+          `;
+          container.appendChild(card);
+        }
+
+        container.querySelectorAll('[data-toggle-status]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.dataset.toggleStatus);
+            items[id].status = items[id].status === 'CLOSED' ? 'OPEN' : 'CLOSED';
+            await persistAllItems();
+            showToast(`마커 #${String(id).padStart(2, '0')} 상태가 ${items[id].status}(으)로 변경되었습니다`, 'info');
+          });
+        });
+
+        container.querySelectorAll('[data-save-slot]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.dataset.saveSlot);
+            const name = container.querySelector(`[data-field="name"][data-id="${id}"]`).value.trim();
+            const desc = container.querySelector(`[data-field="desc"][data-id="${id}"]`).value.trim();
+            const startPrice = Number(container.querySelector(`[data-field="startPrice"][data-id="${id}"]`).value) || 0;
+            const step = Number(container.querySelector(`[data-field="step"][data-id="${id}"]`).value) || 1000;
+            items[id].name = name;
+            items[id].desc = desc;
+            items[id].startPrice = startPrice;
+            if (!items[id].highestBidder) items[id].currentPrice = startPrice;
+            items[id].step = step;
+            await persistAllItems();
+            showToast(`마커 #${String(id).padStart(2, '0')} 저장 완료`, 'success');
+          });
+        });
+      }
+
+      document.getElementById('bulk-close-btn').addEventListener('click', async () => {
+        for (let i = 0; i < TOTAL_SLOTS; i++) items[i].status = 'CLOSED';
+        await persistAllItems();
+        showToast('모든 경매가 일괄 마감되었습니다', 'success');
+      });
+
+      document.getElementById('bulk-open-btn').addEventListener('click', async () => {
+        for (let i = 0; i < TOTAL_SLOTS; i++) items[i].status = 'OPEN';
+        await persistAllItems();
+        showToast('모든 경매가 일괄 오픈되었습니다', 'success');
+      });
+
+      document.getElementById('reset-demo-btn').addEventListener('click', async () => {
+        items = createDefaultItems();
+        await persistAllItems();
+        showToast('데모 데이터로 초기화되었습니다', 'info');
+      });
+
+      // CSV / JSON 일괄 가져오기
+      document.getElementById('bulk-import-btn').addEventListener('click', async () => {
+        const raw = document.getElementById('bulk-import-text').value.trim();
+        if (!raw) return showToast('가져올 JSON 또는 CSV 내용을 입력해 주세요', 'error');
+        let importedCount = 0;
+        try {
+          if (raw.startsWith('[')) {
+            const arr = JSON.parse(raw);
+            arr.forEach(row => {
+              const id = Number(row.id);
+              if (!Number.isNaN(id) && id >= 0 && id < TOTAL_SLOTS) {
+                items[id] = {
+                  ...items[id],
+                  id,
+                  name: row.name || '',
+                  desc: row.desc || '',
+                  startPrice: Number(row.startPrice) || 0,
+                  currentPrice: items[id]?.highestBidder ? items[id].currentPrice : (Number(row.startPrice) || 0),
+                  step: Number(row.step) || 1000,
+                  status: row.status === 'CLOSED' ? 'CLOSED' : 'OPEN'
+                };
+                importedCount++;
+              }
+            });
+          } else {
+            const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            lines.forEach(line => {
+              const [idStr, name, desc, startStr, stepStr] = line.split(',').map(s => (s || '').trim());
+              const id = Number(idStr);
+              if (!Number.isNaN(id) && id >= 0 && id < TOTAL_SLOTS) {
+                items[id] = {
+                  ...items[id],
+                  id,
+                  name: name || '',
+                  desc: desc || '',
+                  startPrice: Number(startStr) || 0,
+                  currentPrice: items[id]?.highestBidder ? items[id].currentPrice : (Number(startStr) || 0),
+                  step: Number(stepStr) || 1000,
+                  status: 'OPEN'
+                };
+                importedCount++;
+              }
+            });
+          }
+          await persistAllItems();
+          showToast(`${importedCount}개 슬롯을 일괄 반영했습니다`, 'success');
+          document.getElementById('bulk-import-text').value = '';
+        } catch (e) {
+          showToast('형식 오류: JSON 배열 또는 CSV 형식을 확인해 주세요', 'error');
+        }
+      });
+
+      document.getElementById('export-json-btn').addEventListener('click', () => {
+        const arr = Object.values(items).filter(it => it && it.name).map(({ id, name, desc, startPrice, step, status }) => ({ id, name, desc, startPrice, step, status }));
+        const txt = JSON.stringify(arr, null, 2);
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        showToast('현재 물건 목록 JSON이 클립보드에 복사되었습니다', 'success');
+      });
+
+      // Firebase 설정 저장/초기화
+      document.getElementById('fb-save-btn').addEventListener('click', () => {
+        const cfg = {
+          apiKey: document.getElementById('fb-apiKey').value.trim(),
+          databaseURL: document.getElementById('fb-databaseURL').value.trim(),
+          projectId: document.getElementById('fb-projectId').value.trim()
+        };
+        if (!cfg.databaseURL) {
+          showToast('databaseURL은 필수입니다', 'error');
+          return;
+        }
+        localStorage.setItem(STORAGE_KEY_FB, JSON.stringify(cfg));
+        connectFirebaseIfConfigured();
+        showToast('Firebase 연결을 시도합니다', 'info');
+      });
+
+      document.getElementById('fb-clear-btn').addEventListener('click', () => {
+        localStorage.removeItem(STORAGE_KEY_FB);
+        fbDb = null;
+        items = loadLocalItems();
+        setDbModeUI(false);
+        syncAllViews();
+        showToast('로컬 데모 모드로 복귀했습니다', 'info');
+      });
+
+      // ============================================================
+      // 9. A4 인쇄용 4x4 아루코 스타일 마커 시트 생성기 (#00 ~ #29)
+      // ============================================================
+      function generateMarkerSVG(id) {
+        // 결정론적 4x4 내부 비트 패턴 (ID 기반 고유 패턴 + 검은 테두리)
+        const bits = [];
+        let seed = (id + 1) * 2654435761;
+        for (let r = 0; r < 4; r++) {
+          const row = [];
+          for (let c = 0; c < 4; c++) {
+            const bitIndex = r * 4 + c;
+            // ID 비트와 섞어 시각적으로 확실히 구분되는 4x4 패턴 생성
+            const val = ((id >> (bitIndex % 6)) ^ ((seed >>> (bitIndex * 2)) & 1)) & 1;
+            row.push(val);
+          }
+          bits.push(row);
+        }
+        let rects = '';
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 4; c++) {
+            if (bits[r][c] === 0) {
+              rects += `<rect x="${c + 1}" y="${r + 1}" width="1" height="1" fill="#000000" />`;
+            }
+          }
+        }
+        // 전체 6x6 (외곽 1칸 검은 테두리 + 내부 4x4)
+        return `
+          <svg viewBox="0 0 6 6" class="w-full h-auto block" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="6" height="6" fill="#000000" />
+            <rect x="1" y="1" width="4" height="4" fill="#ffffff" />
+            ${rects}
+          </svg>
+        `;
+      }
+
+      function renderPrintSheet() {
+        const grid = document.getElementById('print-sheet-grid');
+        grid.innerHTML = '';
+        for (let i = 0; i < TOTAL_SLOTS; i++) {
+          const it = items[i];
+          const card = document.createElement('div');
+          card.className = 'marker-card bg-white border border-slate-200 rounded-xl p-5 flex flex-col items-center justify-center text-center';
+          card.innerHTML = `
+            <div class="w-full max-w-[140px] bg-white p-3">
+              ${generateMarkerSVG(i)}
+            </div>
+            <div class="mt-2 text-lg font-extrabold tracking-widest text-slate-900">#${String(i).padStart(2, '0')}</div>
+            <div class="text-[11px] text-slate-500 truncate max-w-full">${it && it.name ? it.name : '빈 슬롯'}</div>
+          `;
+          grid.appendChild(card);
+        }
+      }
+
+      document.getElementById('window-print-btn').addEventListener('click', () => window.print());
+
+      // ============================================================
+      // 10. 초기화
+      // ============================================================
+      window.addEventListener('firebase-sdk-ready', connectFirebaseIfConfigured);
+      // SDK 로딩 전에도 즉시 로컬 모드로 화면 표시
+      items = loadLocalItems();
+      setDbModeUI(false);
+      syncAllViews();
+    })();
+  </script>
+</body>
+</html>
