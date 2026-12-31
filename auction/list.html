@@ -251,7 +251,7 @@
           var raw = data[k];
           if (isNaN(id) || !raw) return;
           // 아직 이름을 안 바꾼 기본 슬롯은 제외하려면 아래 주석 해제
-          // if (raw.name === "물건 #" + String(id).padStart(2, "0") && !raw.desc && !raw.room) return;
+          if (raw.name === "물건 #" + String(id).padStart(2, "0") && !raw.desc && !raw.room) return;
           allItems.push({
             id: id,
             name: raw.name || ("물건 #" + String(id).padStart(2, "0")),
