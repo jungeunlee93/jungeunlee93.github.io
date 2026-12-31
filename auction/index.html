@@ -221,6 +221,9 @@
         <button class="btn btn-primary btn-sm" id="customBidBtn" style="white-space:nowrap;">입찰</button>
       </div>
     </div>
+    <div id="freeControls" style="display:none; margin-top:10px;">
+      <button class="btn btn-primary" id="freeApplyBtn">🎁 무료나눔 신청하기 (0원)</button>
+    </div>
     <div id="closedNotice" style="display:none; background:#fee2e2; color:#991b1b; padding:12px; border-radius:10px; text-align:center; font-weight:700; margin-top:10px;">
       경매가 마감되었습니다
     </div>
@@ -295,6 +298,10 @@
     return "./images/" + it.id + ".jpg";
   }
 
+  function formatPrice(price) {
+    return Number(price) === 0 ? "무료나눔" : Number(price).toLocaleString() + "원";
+  }
+
   function groupItemsByRoom(list) {
     var groups = {};
     var order = [];
@@ -331,7 +338,7 @@
         name: raw[k].name || ("물건 #" + String(id).padStart(2, "0")),
         room: raw[k].room || "",
         desc: raw[k].desc || "",
-        price: Number(raw[k].price) || 0,
+        price: raw[k].price !== undefined && raw[k].price !== null ? Number(raw[k].price) : 0,
         bidder: raw[k].bidder || "",
         status: raw[k].status === "CLOSED" ? "CLOSED" : "OPEN",
         history: raw[k].history && typeof raw[k].history === "object" ? raw[k].history : {}
@@ -567,8 +574,8 @@
             '<div style="font-size:12px; color:#6b7280; margin-top:2px;">최고 입찰: ' + (it.bidder || "없음") + '</div>' +
           '</div>' +
           '<div style="text-align:right; flex-shrink:0;">' +
-            '<div style="font-size:16px; font-weight:800; color:#007E5D;">' + Number(it.price).toLocaleString() + '원</div>' +
-            '<div style="font-size:11px; color:#6b7280; margin-top:2px;">상세/입찰</div>' +
+            '<div style="font-size:16px; font-weight:800; color:#007E5D;">' + formatPrice(it.price) + '</div>' +
+            '<div style="font-size:11px; color:#6b7280; margin-top:2px;">' + (Number(it.price) === 0 ? "상세/신청" : "상세/입찰") + '</div>' +
           '</div>';
         div.addEventListener("click", function () { openModal(it.id); });
         box.appendChild(div);
@@ -774,7 +781,7 @@
     box.innerHTML = list.slice(0, 10).map(function (h) {
       return '<div class="history-row">' +
         '<span><strong>' + h.bidder + '</strong> <span style="color:#6b7280;font-size:11px;">' + formatTime(h.ts) + '</span></span>' +
-        '<span style="color:#007E5D;font-weight:700;">' + Number(h.price).toLocaleString() + '원</span>' +
+        '<span style="color:#007E5D;font-weight:700;">' + formatPrice(h.price) + '</span>' +
       '</div>';
     }).join("");
   }
@@ -806,13 +813,15 @@
       descEl.style.display = "none";
     }
 
-    document.getElementById("modalPrice").textContent = Number(it.price).toLocaleString() + "원";
+    document.getElementById("modalPrice").textContent = formatPrice(it.price);
     document.getElementById("modalBidder").textContent = it.bidder || "입찰자 없음";
     var badge = document.getElementById("modalBadge");
     var isClosed = it.status === "CLOSED";
+    var isFree = Number(it.price) === 0;
     badge.textContent = isClosed ? "CLOSED" : "OPEN";
     badge.className = "badge " + (isClosed ? "badge-closed" : "badge-open");
-    document.getElementById("bidControls").style.display = isClosed ? "none" : "block";
+    document.getElementById("bidControls").style.display = (isClosed || isFree) ? "none" : "block";
+    document.getElementById("freeControls").style.display = (!isClosed && isFree) ? "block" : "none";
     document.getElementById("closedNotice").style.display = isClosed ? "block" : "none";
     if (!keepInput) document.getElementById("customBidInput").value = "";
     renderHistory(it.history);
@@ -866,6 +875,30 @@
     placeBid(parseInt(document.getElementById("customBidInput").value, 10));
   });
 
+  // 무료나눔 신청 (0원 유지)
+  document.getElementById("freeApplyBtn").addEventListener("click", async function () {
+    if (currentItemId === null) return;
+    if (!nickname) {
+      openNickModal();
+      return;
+    }
+    var it = items[currentItemId];
+    if (it.status === "CLOSED") return alert("마감된 나눔입니다.");
+    try {
+      var now = Date.now();
+      it.price = 0;
+      it.bidder = nickname;
+      await patchItem(currentItemId, { price: 0, bidder: nickname });
+      await pushHistory(currentItemId, { bidder: nickname, price: 0, ts: now });
+      openModal(currentItemId);
+      renderQuickChips();
+      var activeBtn = document.querySelector(".tab-btn.active");
+      if (activeBtn && activeBtn.getAttribute("data-tab") === "items") renderAllItems();
+    } catch (err) {
+      alert("신청 저장 실패: " + err.message);
+    }
+  });
+
   // 내 입찰
   function renderMyBids() {
     var box = document.getElementById("myBidsList");
@@ -890,7 +923,7 @@
         '</div>' +
         '<div style="flex:1; min-width:0;">' +
           '<div style="font-weight:700; color:#111827;">#' + String(it.id).padStart(2, "0") + ' ' + it.name + '</div>' +
-          '<div style="font-size:13px; color:#007E5D; font-weight:600;">' + Number(it.price).toLocaleString() + '원 · ' + it.status + '</div>' +
+          '<div style="font-size:13px; color:#007E5D; font-weight:600;">' + formatPrice(it.price) + ' · ' + it.status + '</div>' +
         '</div>' +
         '<button class="btn btn-secondary btn-sm">열기</button>';
       div.addEventListener("click", function () { openModal(it.id); });
@@ -938,7 +971,7 @@
     Object.values(items).forEach(function (it) {
       var div = document.createElement("div");
       div.className = "card";
-      var bidderInfo = it.bidder ? (it.bidder + " (" + Number(it.price).toLocaleString() + "원)") : "입찰자 없음";
+      var bidderInfo = it.bidder ? (it.bidder + " (" + formatPrice(it.price) + ")") : "입찰자 없음";
       div.innerHTML =
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">' +
           '<strong>ID #' + String(it.id).padStart(2, "0") + '</strong>' +
@@ -947,7 +980,7 @@
         '<div style="font-size:12px; color:#6b7280; margin-bottom:6px;">현재 최고: <span style="color:#007E5D; font-weight:600;">' + bidderInfo + '</span></div>' +
         '<div class="row" style="flex-wrap:nowrap;">' +
           '<input type="text" value="' + it.name.replace(/"/g, "&quot;") + '" class="name-in" placeholder="물건 이름" />' +
-          '<input type="number" value="' + it.price + '" class="price-in" style="max-width:110px;" placeholder="가격" />' +
+          '<input type="number" value="' + it.price + '" class="price-in" style="max-width:110px;" placeholder="가격(0=무료)" />' +
         '</div>' +
         '<div class="row" style="flex-wrap:nowrap;">' +
           '<input type="text" value="' + (it.room || "").replace(/"/g, "&quot;") + '" class="room-in" placeholder="방/위치 (예: 방 1, 방 2, 거실)" />' +
@@ -962,7 +995,8 @@
 
       div.querySelector(".save-btn").addEventListener("click", async function () {
         var nextName = div.querySelector(".name-in").value.trim() || it.name;
-        var nextPrice = parseInt(div.querySelector(".price-in").value, 10) || it.price;
+        var rawPrice = parseInt(div.querySelector(".price-in").value, 10);
+        var nextPrice = isNaN(rawPrice) ? it.price : rawPrice;
         var nextRoom = div.querySelector(".room-in").value.trim();
         var nextDesc = div.querySelector(".desc-in").value.trim();
         it.name = nextName;
@@ -994,7 +1028,8 @@
 
       div.querySelector(".reset-btn").addEventListener("click", async function () {
         if (!confirm("#" + it.id + "의 입찰자와 기록을 초기화할까요? (가격은 입력칸 값으로 설정됨)")) return;
-        var resetPrice = parseInt(div.querySelector(".price-in").value, 10) || 5000;
+        var rawReset = parseInt(div.querySelector(".price-in").value, 10);
+        var resetPrice = isNaN(rawReset) ? 5000 : rawReset;
         it.price = resetPrice;
         it.bidder = "";
         it.status = "OPEN";
