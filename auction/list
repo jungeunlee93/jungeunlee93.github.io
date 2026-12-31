@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>이정은 집털이 경매 - 물건 미리보기</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Inter", sans-serif; }
+    body { background: #f3f4f6; color: #111827; min-height: 100vh; padding-bottom: 60px; }
+
+    header { background: #ffffff; padding: 16px; border-bottom: 1px solid #e5e7eb; position: sticky; top: 0; z-index: 10; }
+    .header-inner { max-width: 960px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    header h1 { font-size: 18px; font-weight: 800; color: #111827; }
+    .sub-text { font-size: 12px; color: #6b7280; margin-top: 2px; }
+    .go-bid-btn { background: #007E5D; color: #fff; text-decoration: none; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+
+    .container { max-width: 960px; margin: 0 auto; padding: 16px; }
+    .search-box { width: 100%; padding: 11px 14px; border-radius: 10px; border: 1px solid #d1d5db; background: #ffffff; font-size: 14px; margin-bottom: 8px; }
+    .search-box:focus { outline: none; border-color: #007E5D; }
+
+    .room-nav { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 12px; -webkit-overflow-scrolling: touch; }
+    .room-pill { background: #ffffff; border: 1px solid #d1d5db; color: #374151; padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+    .room-pill.active { background: #007E5D; border-color: #007E5D; color: #ffffff; }
+
+    .room-header { display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 800; color: #1f2937; margin: 20px 2px 10px; }
+    .room-count { font-size: 12px; font-weight: 600; color: #6b7280; }
+
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    @media (min-width: 640px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+    @media (min-width: 900px) { .grid { grid-template-columns: repeat(4, 1fr); } }
+
+    .card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; cursor: pointer; transition: transform 0.12s ease; }
+    .card:active { transform: scale(0.98); }
+    .img-wrap { width: 100%; aspect-ratio: 1 / 1; background: #f9fafb; position: relative; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid #f3f4f6; }
+    .img-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; position: relative; z-index: 2; }
+    .img-fallback { position: absolute; font-size: 28px; color: #9ca3af; z-index: 1; }
+    .card-body { padding: 11px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .meta-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #6b7280; font-weight: 600; }
+    .item-name { font-size: 14px; font-weight: 700; color: #111827; line-height: 1.3; }
+    .item-desc { font-size: 12px; color: #6b7280; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; }
+    .item-price { font-size: 15px; font-weight: 800; color: #007E5D; margin-top: auto; padding-top: 6px; }
+
+    /* Detail Modal (Read-only) */
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(17,24,39,0.55); z-index: 50; align-items: center; justify-content: center; padding: 16px; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: #ffffff; width: 100%; max-width: 440px; border-radius: 18px; padding: 18px; max-height: 90vh; overflow-y: auto; }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    .close-btn { background: #f3f4f6; border: 1px solid #d1d5db; color: #1f2937; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .modal-photo { width: 100%; aspect-ratio: 1 / 1; object-fit: contain; border-radius: 12px; background: #f3f4f6; border: 1px solid #e5e7eb; margin-bottom: 12px; display: none; }
+    .modal-desc { font-size: 14px; color: #1f2937; background: #f9fafb; padding: 12px 14px; border-radius: 10px; border: 1px solid #e5e7eb; margin: 10px 0; white-space: pre-wrap; line-height: 1.55; display: none; }
+    .badge-room { background: #f3f4f6; color: #374151; border: 1px solid #e5e7eb; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; }
+    .empty { text-align: center; color: #6b7280; padding: 48px 16px; font-size: 14px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div>
+      <h1>🏠 이정은 집털이 경매</h1>
+      <div class="sub-text" id="statusText">물건 목록 불러오는 중...</div>
+    </div>
+    <a href="./" class="go-bid-btn">경매 참여 →</a>
+  </div>
+</header>
+
+<main class="container">
+  <input type="text" id="searchInput" class="search-box" placeholder="물건 이름, 설명, 방, 번호 검색" />
+  <div id="roomNav" class="room-nav"></div>
+  <div id="catalogRoot"></div>
+</main>
+
+<!-- 상세 보기 모달 (읽기 전용) -->
+<div class="modal-backdrop" id="detailModal">
+  <div class="modal">
+    <div class="modal-header">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <span class="badge-room" id="mRoom" style="display:none;">방</span>
+        <span style="font-size:13px; color:#6b7280; font-weight:600;" id="mId">#00</span>
+      </div>
+      <button class="close-btn" id="closeModalBtn">닫기</button>
+    </div>
+    <img id="mPhoto" class="modal-photo" alt="물건 사진" />
+    <h2 id="mTitle" style="font-size:20px; font-weight:800; color:#111827;">물건 이름</h2>
+    <div id="mDesc" class="modal-desc"></div>
+    <div style="font-size:12px; color:#6b7280; margin-top:8px;">시작가 / 현재가</div>
+    <div id="mPrice" style="font-size:26px; font-weight:800; color:#007E5D;">0원</div>
+  </div>
+</div>
+
+<script>
+  var DB_URL = "https://home-auction-9079b-default-rtdb.firebaseio.com";
+  var allItems = [];
+  var selectedRoom = "ALL";
+
+  var searchInput = document.getElementById("searchInput");
+  var roomNav = document.getElementById("roomNav");
+  var catalogRoot = document.getElementById("catalogRoot");
+  var statusText = document.getElementById("statusText");
+  var detailModal = document.getElementById("detailModal");
+
+  function getPhotoUrl(id) {
+    return "./images/" + id + ".jpg";
+  }
+
+  function groupByRoom(list) {
+    var groups = {};
+    var order = [];
+    list.sort(function (a, b) { return a.id - b.id; });
+    list.forEach(function (it) {
+      var label = (it.room && it.room.trim()) ? it.room.trim() : "미지정";
+      if (!groups[label]) {
+        groups[label] = [];
+        order.push(label);
+      }
+      groups[label].push(it);
+    });
+    order.sort(function (a, b) {
+      if (a === "미지정") return 1;
+      if (b === "미지정") return -1;
+      return a.localeCompare(b, "ko", { numeric: true });
+    });
+    return { groups: groups, order: order };
+  }
+
+  function renderRoomNav(rooms) {
+    roomNav.innerHTML = "";
+    var allBtn = document.createElement("button");
+    allBtn.className = "room-pill" + (selectedRoom === "ALL" ? " active" : "");
+    allBtn.textContent = "전체";
+    allBtn.addEventListener("click", function () { selectedRoom = "ALL"; render(); });
+    roomNav.appendChild(allBtn);
+
+    rooms.forEach(function (r) {
+      var btn = document.createElement("button");
+      btn.className = "room-pill" + (selectedRoom === r ? " active" : "");
+      btn.textContent = r;
+      btn.addEventListener("click", function () { selectedRoom = r; render(); });
+      roomNav.appendChild(btn);
+    });
+  }
+
+  function openDetail(it) {
+    document.getElementById("mId").textContent = "#" + String(it.id).padStart(2, "0");
+    document.getElementById("mTitle").textContent = it.name;
+    document.getElementById("mPrice").textContent = Number(it.price).toLocaleString() + "원";
+
+    var rEl = document.getElementById("mRoom");
+    if (it.room && it.room.trim()) {
+      rEl.textContent = it.room.trim();
+      rEl.style.display = "inline-block";
+    } else {
+      rEl.style.display = "none";
+    }
+
+    var pEl = document.getElementById("mPhoto");
+    pEl.onerror = function () { pEl.style.display = "none"; };
+    pEl.src = getPhotoUrl(it.id);
+    pEl.style.display = "block";
+
+    var dEl = document.getElementById("mDesc");
+    if (it.desc && it.desc.trim()) {
+      dEl.textContent = it.desc;
+      dEl.style.display = "block";
+    } else {
+      dEl.style.display = "none";
+    }
+
+    detailModal.classList.add("open");
+  }
+
+  document.getElementById("closeModalBtn").addEventListener("click", function () {
+    detailModal.classList.remove("open");
+  });
+  detailModal.addEventListener("click", function (e) {
+    if (e.target === detailModal) detailModal.classList.remove("open");
+  });
+
+  function render() {
+    var q = searchInput.value.trim().toLowerCase();
+    var allGrouped = groupByRoom(allItems.slice());
+    renderRoomNav(allGrouped.order);
+
+    var filtered = allItems.filter(function (it) {
+      var label = (it.room && it.room.trim()) ? it.room.trim() : "미지정";
+      if (selectedRoom !== "ALL" && label !== selectedRoom) return false;
+      if (!q) return true;
+      return String(it.id).includes(q)
+        || it.name.toLowerCase().includes(q)
+        || (it.room || "").toLowerCase().includes(q)
+        || (it.desc || "").toLowerCase().includes(q);
+    });
+
+    if (filtered.length === 0) {
+      catalogRoot.innerHTML = '<div class="empty">표시할 물건이 없습니다.</div>';
+      return;
+    }
+
+    var grouped = groupByRoom(filtered);
+    catalogRoot.innerHTML = "";
+
+    grouped.order.forEach(function (roomName) {
+      var roomItems = grouped.groups[roomName];
+      var h = document.createElement("div");
+      h.className = "room-header";
+      h.innerHTML = '<span>' + roomName + '</span><span class="room-count">' + roomItems.length + '개</span>';
+      catalogRoot.appendChild(h);
+
+      var grid = document.createElement("div");
+      grid.className = "grid";
+      roomItems.forEach(function (it) {
+        var card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML =
+          '<div class="img-wrap">' +
+            '<div class="img-fallback">📦</div>' +
+            '<img src="' + getPhotoUrl(it.id) + '" onerror="this.style.display=\'none\';" alt="" />' +
+          '</div>' +
+          '<div class="card-body">' +
+            '<div class="meta-row">#' + String(it.id).padStart(2, "0") + '</div>' +
+            '<div class="item-name">' + it.name + '</div>' +
+            (it.desc ? '<div class="item-desc">' + it.desc + '</div>' : '') +
+            '<div class="item-price">' + Number(it.price).toLocaleString() + '원</div>' +
+          '</div>';
+        card.addEventListener("click", function () { openDetail(it); });
+        grid.appendChild(card);
+      });
+      catalogRoot.appendChild(grid);
+    });
+  }
+
+  searchInput.addEventListener("input", render);
+
+  async function loadData() {
+    try {
+      var res = await fetch(DB_URL + "/items.json?t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var data = await res.json();
+      allItems = [];
+      if (data && typeof data === "object") {
+        Object.keys(data).forEach(function (k) {
+          var id = Number(k);
+          var raw = data[k];
+          if (isNaN(id) || !raw) return;
+          // 아직 이름을 안 바꾼 기본 슬롯(예: "물건 #12")은 제외하려면 아래 주석 해제
+          // if (raw.name === "물건 #" + String(id).padStart(2, "0") && !raw.desc && !raw.room) return;
+          allItems.push({
+            id: id,
+            name: raw.name || ("물건 #" + String(id).padStart(2, "0")),
+            room: raw.room || "",
+            desc: raw.desc || "",
+            price: Number(raw.price) || 0
+          });
+        });
+      }
+      statusText.textContent = "총 " + allItems.length + "개 물건 (미리보기)";
+      render();
+    } catch (err) {
+      statusText.textContent = "불러오기 오류: " + err.message;
+    }
+  }
+
+  loadData();
+</script>
+</body>
+</html>
