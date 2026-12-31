@@ -3,12 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>홈 경매 (ArUco)</title>
+  <title>이정은 집털이 경매</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Pretendard", sans-serif; }
     body { background: #111827; color: #f9fafb; min-height: 100vh; padding-bottom: 80px; }
     header { background: #1f2937; padding: 14px 16px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #374151; }
-    header h1 { font-size: 18px; font-weight: 700; }
+    header h1 { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .sync-dot { width: 9px; height: 9px; border-radius: 50%; background: #fbbf24; display: inline-block; }
+    .sync-dot.ok { background: #10b981; }
+    .sync-dot.err { background: #ef4444; }
     .nick-btn { background: #374151; color: #f9fafb; border: none; padding: 6px 12px; border-radius: 999px; font-size: 13px; cursor: pointer; }
     .tabs { display: flex; background: #1f2937; border-bottom: 1px solid #374151; position: sticky; top: 0; z-index: 10; }
     .tab-btn { flex: 1; padding: 12px 4px; background: none; border: none; color: #9ca3af; font-size: 14px; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; }
@@ -33,10 +36,17 @@
     .chip { background: #374151; color: #f3f4f6; border: none; padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; }
     .chip.closed { background: #7f1d1d; color: #fecaca; }
 
+    /* History list */
+    .history-box { margin-top: 14px; border-top: 1px solid #374151; padding-top: 10px; max-height: 140px; overflow-y: auto; }
+    .history-title { font-size: 12px; color: #9ca3af; font-weight: 600; margin-bottom: 6px; }
+    .history-row { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; border-bottom: 1px dashed #374151; }
+    .history-row:last-child { border-bottom: none; }
+    .history-empty { font-size: 12px; color: #6b7280; }
+
     /* Popup Modal */
     .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 50; align-items: flex-end; justify-content: center; }
     .modal-backdrop.open { display: flex; }
-    .modal { background: #1f2937; width: 100%; max-width: 500px; border-radius: 20px 20px 0 0; padding: 20px; border-top: 1px solid #4b5563; }
+    .modal { background: #1f2937; width: 100%; max-width: 500px; border-radius: 20px 20px 0 0; padding: 20px; border-top: 1px solid #4b5563; max-height: 90vh; overflow-y: auto; }
     .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
     .badge { display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; }
     .badge-open { background: #065f46; color: #6ee7b7; }
@@ -48,7 +58,7 @@
 <body>
 
 <header>
-  <h1>🏠 홈 경매</h1>
+  <h1><span id="syncDot" class="sync-dot" title="DB 연결 상태"></span>🏠 홈 경매</h1>
   <button class="nick-btn" id="nickBtn">닉네임: 손님</button>
 </header>
 
@@ -88,7 +98,8 @@
 <!-- 3. 관리자 탭 -->
 <section id="tab-admin" class="view">
   <div class="card">
-    <div style="font-size:14px; font-weight:700; margin-bottom:8px;">전체 경매 제어</div>
+    <div style="font-size:14px; font-weight:700; margin-bottom:4px;">전체 경매 제어</div>
+    <div id="dbStatusText" style="font-size:12px; color:#9ca3af; margin-bottom:8px;">DB 연결 확인 중...</div>
     <div class="row">
       <button class="btn btn-primary" id="openAllBtn">전체 오픈</button>
       <button class="btn btn-danger" id="closeAllBtn">전체 마감</button>
@@ -125,29 +136,33 @@
     <div id="closedNotice" style="display:none; background:#7f1d1d; color:#fecaca; padding:12px; border-radius:10px; text-align:center; font-weight:700; margin-top:10px;">
       경매가 마감되었습니다
     </div>
+
+    <div class="history-box">
+      <div class="history-title">최근 입찰 기록</div>
+      <div id="modalHistory"></div>
+    </div>
   </div>
 </div>
 
 <script>
-  const STORAGE_KEY = "home_auction_items_v1";
+  const DB_URL = "https://home-auction-9079b-default-rtdb.firebaseio.com";
   const NICK_KEY = "home_auction_nick";
   const SLOT_COUNT = 30; // 필요시 50, 100으로 변경
 
-  let nickname = localStorage.getItem(NICK_KEY) || "손님";
-  let items = loadItems();
+  let nickname = localStorage.getItem(NICK_KEY) || "";
+  let items = createDefaultItems();
   let currentItemId = null;
   let camStream = null;
   let detector = null;
   let activeDictName = "";
   let scanLoopId = null;
   let lastOpenedAt = 0;
-  let arucoLoadState = "idle"; // idle | loading | ready | error
+  let arucoLoadState = "idle";
 
-  function loadItems() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (saved && Object.keys(saved).length > 0) return saved;
-    } catch (e) {}
+  const syncDot = document.getElementById("syncDot");
+  const dbStatusText = document.getElementById("dbStatusText");
+
+  function createDefaultItems() {
     const init = {};
     for (let i = 0; i < SLOT_COUNT; i++) {
       init[i] = {
@@ -155,30 +170,145 @@
         name: i === 0 ? "테스트 물건 #00" : `물건 #${String(i).padStart(2, "0")}`,
         price: 5000,
         bidder: "",
-        status: "OPEN"
+        status: "OPEN",
+        history: {}
       };
     }
     return init;
   }
 
-  function saveItems() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  function setSyncState(state, msg) {
+    syncDot.className = "sync-dot" + (state === "ok" ? " ok" : state === "err" ? " err" : "");
+    if (dbStatusText) dbStatusText.textContent = msg;
+  }
+
+  function normalizeItems(raw) {
+    const merged = createDefaultItems();
+    if (!raw || typeof raw !== "object") return merged;
+    Object.keys(raw).forEach(k => {
+      const id = Number(k);
+      if (Number.isNaN(id) || !raw[k]) return;
+      merged[id] = {
+        id,
+        name: raw[k].name || `물건 #${String(id).padStart(2, "0")}`,
+        price: Number(raw[k].price) || 0,
+        bidder: raw[k].bidder || "",
+        status: raw[k].status === "CLOSED" ? "CLOSED" : "OPEN",
+        history: raw[k].history && typeof raw[k].history === "object" ? raw[k].history : {}
+      };
+    });
+    return merged;
+  }
+
+  function refreshAllViews() {
+    renderQuickChips();
+    const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
+    if (activeTab === "mybids") renderMyBids();
+    if (activeTab === "admin") renderAdmin();
+    if (modal.classList.contains("open") && currentItemId !== null && items[currentItemId]) {
+      openModal(currentItemId, true);
+    }
+  }
+
+  // Firebase REST + SSE 실시간 동기화
+  async function loadInitialFromDB() {
+    try {
+      setSyncState("loading", "Firebase에서 데이터 불러오는 중...");
+      const res = await fetch(`${DB_URL}/items.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status} (DB 규칙이 테스트 모드인지 확인하세요)`);
+      const data = await res.json();
+      if (!data) {
+        // DB가 비어 있으면 초기 슬롯 업로드
+        await fetch(`${DB_URL}/items.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(items)
+        });
+      } else {
+        items = normalizeItems(data);
+      }
+      setSyncState("ok", "실시간 동기화 연결됨 (Firebase)");
+      refreshAllViews();
+      startRealtimeStream();
+    } catch (err) {
+      console.error(err);
+      setSyncState("err", `DB 연결 오류: ${err.message}`);
+    }
+  }
+
+  function startRealtimeStream() {
+    try {
+      const es = new EventSource(`${DB_URL}/items.json`);
+      const handleUpdate = (e) => {
+        try {
+          const payload = JSON.parse(e.data);
+          if (!payload) return;
+          if (payload.path === "/") {
+            if (payload.data) items = normalizeItems(payload.data);
+          } else {
+            // 부분 경로 업데이트 (예: /3, /3/price, /3/history/xxx)
+            const parts = payload.path.split("/").filter(Boolean);
+            const id = Number(parts[0]);
+            if (!Number.isNaN(id)) {
+              if (!items[id]) {
+                items[id] = { id, name: `물건 #${String(id).padStart(2, "0")}`, price: 0, bidder: "", status: "OPEN", history: {} };
+              }
+              if (parts.length === 1 && payload.data) {
+                items[id] = normalizeItems({ [id]: payload.data })[id];
+              } else if (parts.length === 2) {
+                items[id][parts[1]] = payload.data;
+              } else if (parts.length === 3 && parts[1] === "history") {
+                if (!items[id].history) items[id].history = {};
+                items[id].history[parts[2]] = payload.data;
+              }
+            }
+          }
+          setSyncState("ok", "실시간 동기화 연결됨 (Firebase)");
+          refreshAllViews();
+        } catch (_) {}
+      };
+      es.addEventListener("put", handleUpdate);
+      es.addEventListener("patch", handleUpdate);
+      es.onerror = () => setSyncState("err", "실시간 연결 재시도 중...");
+    } catch (err) {
+      console.warn("EventSource error:", err);
+    }
+  }
+
+  async function patchItem(id, patchObj) {
+    const res = await fetch(`${DB_URL}/items/${id}.json`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patchObj)
+    });
+    if (!res.ok) throw new Error(`저장 실패 (HTTP ${res.status})`);
+  }
+
+  async function pushHistory(id, entry) {
+    await fetch(`${DB_URL}/items/${id}/history.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(entry)
+    });
   }
 
   // 닉네임
   const nickBtn = document.getElementById("nickBtn");
   function renderNick() {
-    nickBtn.textContent = `닉네임: ${nickname}`;
+    nickBtn.textContent = `닉네임: ${nickname || "미설정"}`;
   }
-  nickBtn.addEventListener("click", () => {
-    const next = prompt("참여할 닉네임을 입력하세요:", nickname);
+  function askNickname() {
+    const next = prompt("참여할 닉네임(이름)을 입력하세요:", nickname || "");
     if (next && next.trim()) {
       nickname = next.trim();
       localStorage.setItem(NICK_KEY, nickname);
       renderNick();
       renderMyBids();
+      return true;
     }
-  });
+    return false;
+  }
+  nickBtn.addEventListener("click", askNickname);
   renderNick();
 
   // 탭 전환
@@ -217,7 +347,6 @@
 
       if (typeof AR !== "undefined" && AR.Detector) {
         const dictKeys = AR.DICTIONARIES ? Object.keys(AR.DICTIONARIES) : [];
-        // ARUCO_4X4_1000 또는 이름에 4X4가 들어간 딕셔너리 우선 선택
         const preferred = dictKeys.find(k => k.toUpperCase() === "ARUCO_4X4_1000")
           || dictKeys.find(k => k.toUpperCase().includes("4X4"))
           || dictKeys[0];
@@ -357,7 +486,6 @@
       box.appendChild(b);
     });
   }
-  renderQuickChips();
 
   document.getElementById("manualOpenBtn").addEventListener("click", () => {
     const id = parseInt(document.getElementById("manualIdInput").value, 10);
@@ -370,12 +498,33 @@
 
   // 모달 열기/입찰
   const modal = document.getElementById("itemModal");
-  function openModal(id) {
+  function formatTime(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+  }
+
+  function renderHistory(historyObj) {
+    const box = document.getElementById("modalHistory");
+    const list = Object.values(historyObj || {}).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    if (list.length === 0) {
+      box.innerHTML = `<div class="history-empty">아직 입찰 기록이 없습니다.</div>`;
+      return;
+    }
+    box.innerHTML = list.slice(0, 10).map(h => `
+      <div class="history-row">
+        <span><strong>${h.bidder}</strong> <span style="color:#6b7280;font-size:11px;">${formatTime(h.ts)}</span></span>
+        <span style="color:#2dd4bf;font-weight:600;">${Number(h.price).toLocaleString()}원</span>
+      </div>
+    `).join("");
+  }
+
+  function openModal(id, keepInput = false) {
     currentItemId = id;
     const it = items[id];
     document.getElementById("modalIdLabel").textContent = `ID #${String(id).padStart(2, "0")}`;
     document.getElementById("modalTitle").textContent = it.name;
-    document.getElementById("modalPrice").textContent = `${it.price.toLocaleString()}원`;
+    document.getElementById("modalPrice").textContent = `${Number(it.price).toLocaleString()}원`;
     document.getElementById("modalBidder").textContent = it.bidder || "입찰자 없음";
     const badge = document.getElementById("modalBadge");
     const isClosed = it.status === "CLOSED";
@@ -383,7 +532,8 @@
     badge.className = `badge ${isClosed ? "badge-closed" : "badge-open"}`;
     document.getElementById("bidControls").style.display = isClosed ? "none" : "block";
     document.getElementById("closedNotice").style.display = isClosed ? "block" : "none";
-    document.getElementById("customBidInput").value = "";
+    if (!keepInput) document.getElementById("customBidInput").value = "";
+    renderHistory(it.history);
     modal.classList.add("open");
   }
 
@@ -398,24 +548,33 @@
     }
   });
 
-  function placeBid(newPrice) {
+  async function placeBid(newPrice) {
     if (currentItemId === null) return;
+    if (!nickname) {
+      if (!askNickname()) return;
+    }
     const it = items[currentItemId];
     if (it.status === "CLOSED") return alert("마감된 경매입니다.");
     if (isNaN(newPrice) || newPrice <= it.price) {
-      return alert(`현재가(${it.price.toLocaleString()}원)보다 높은 금액을 입력하세요.`);
+      return alert(`현재가(${Number(it.price).toLocaleString()}원)보다 높은 금액을 입력하세요.`);
     }
-    it.price = newPrice;
-    it.bidder = nickname;
-    saveItems();
-    openModal(currentItemId);
-    renderQuickChips();
+    try {
+      const now = Date.now();
+      it.price = newPrice;
+      it.bidder = nickname;
+      await patchItem(currentItemId, { price: newPrice, bidder: nickname });
+      await pushHistory(currentItemId, { bidder: nickname, price: newPrice, ts: now });
+      openModal(currentItemId);
+      renderQuickChips();
+    } catch (err) {
+      alert(`입찰 저장 실패: ${err.message}`);
+    }
   }
 
   document.querySelectorAll("[data-step]").forEach(btn => {
     btn.addEventListener("click", () => {
       if (currentItemId === null) return;
-      placeBid(items[currentItemId].price + parseInt(btn.dataset.step, 10));
+      placeBid(Number(items[currentItemId].price) + parseInt(btn.dataset.step, 10));
     });
   });
   document.getElementById("customBidBtn").addEventListener("click", () => {
@@ -425,6 +584,10 @@
   // 내 입찰
   function renderMyBids() {
     const box = document.getElementById("myBidsList");
+    if (!nickname) {
+      box.innerHTML = `<div class="card" style="color:#9ca3af; text-align:center;">상단 닉네임 버튼을 눌러 이름을 먼저 입력하세요.</div>`;
+      return;
+    }
     const mine = Object.values(items).filter(it => it.bidder === nickname);
     if (mine.length === 0) {
       box.innerHTML = `<div class="card" style="color:#9ca3af; text-align:center;">아직 최고 입찰한 물건이 없습니다.</div>`;
@@ -440,7 +603,7 @@
       div.innerHTML = `
         <div>
           <div style="font-weight:700;">#${String(it.id).padStart(2, "0")} ${it.name}</div>
-          <div style="font-size:13px; color:#2dd4bf;">${it.price.toLocaleString()}원 · ${it.status}</div>
+          <div style="font-size:13px; color:#2dd4bf;">${Number(it.price).toLocaleString()}원 · ${it.status}</div>
         </div>
         <button class="btn btn-secondary btn-sm">열기</button>
       `;
@@ -450,15 +613,32 @@
   }
 
   // 관리자
-  document.getElementById("openAllBtn").addEventListener("click", () => {
-    Object.values(items).forEach(it => it.status = "OPEN");
-    saveItems();
+  document.getElementById("openAllBtn").addEventListener("click", async () => {
+    const updates = {};
+    Object.values(items).forEach(it => {
+      it.status = "OPEN";
+      updates[`${it.id}/status`] = "OPEN";
+    });
+    await fetch(`${DB_URL}/items.json`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates)
+    });
     renderAdmin();
     renderQuickChips();
   });
-  document.getElementById("closeAllBtn").addEventListener("click", () => {
-    Object.values(items).forEach(it => it.status = "CLOSED");
-    saveItems();
+
+  document.getElementById("closeAllBtn").addEventListener("click", async () => {
+    const updates = {};
+    Object.values(items).forEach(it => {
+      it.status = "CLOSED";
+      updates[`${it.id}/status`] = "CLOSED";
+    });
+    await fetch(`${DB_URL}/items.json`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates)
+    });
     renderAdmin();
     renderQuickChips();
   });
@@ -469,11 +649,13 @@
     Object.values(items).forEach(it => {
       const div = document.createElement("div");
       div.className = "card";
+      const bidderInfo = it.bidder ? `${it.bidder} (${Number(it.price).toLocaleString()}원)` : "입찰자 없음";
       div.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
           <strong>ID #${String(it.id).padStart(2, "0")}</strong>
           <span class="badge ${it.status === "CLOSED" ? "badge-closed" : "badge-open"}">${it.status}</span>
         </div>
+        <div style="font-size:12px; color:#9ca3af; margin-bottom:6px;">현재 최고: <span style="color:#2dd4bf;">${bidderInfo}</span></div>
         <div class="row">
           <input type="text" value="${it.name}" class="name-in" />
           <input type="number" value="${it.price}" class="price-in" style="max-width:120px;" />
@@ -483,24 +665,41 @@
           <button class="btn ${it.status === "CLOSED" ? "btn-secondary" : "btn-danger"} btn-sm toggle-btn">
             ${it.status === "CLOSED" ? "다시 오픈" : "마감"}
           </button>
+          <button class="btn btn-secondary btn-sm hist-btn">기록 보기</button>
         </div>
       `;
-      div.querySelector(".save-btn").addEventListener("click", () => {
-        it.name = div.querySelector(".name-in").value.trim() || it.name;
-        it.price = parseInt(div.querySelector(".price-in").value, 10) || it.price;
-        saveItems();
-        renderQuickChips();
-        alert(`#${it.id} 저장됨`);
+      div.querySelector(".save-btn").addEventListener("click", async () => {
+        const nextName = div.querySelector(".name-in").value.trim() || it.name;
+        const nextPrice = parseInt(div.querySelector(".price-in").value, 10) || it.price;
+        it.name = nextName;
+        it.price = nextPrice;
+        try {
+          await patchItem(it.id, { name: nextName, price: nextPrice });
+          renderQuickChips();
+          alert(`#${it.id} 저장됨 (전체 반영)`);
+        } catch (err) {
+          alert(err.message);
+        }
       });
-      div.querySelector(".toggle-btn").addEventListener("click", () => {
-        it.status = it.status === "CLOSED" ? "OPEN" : "CLOSED";
-        saveItems();
-        renderAdmin();
-        renderQuickChips();
+      div.querySelector(".toggle-btn").addEventListener("click", async () => {
+        const nextStatus = it.status === "CLOSED" ? "OPEN" : "CLOSED";
+        it.status = nextStatus;
+        try {
+          await patchItem(it.id, { status: nextStatus });
+          renderAdmin();
+          renderQuickChips();
+        } catch (err) {
+          alert(err.message);
+        }
       });
+      div.querySelector(".hist-btn").addEventListener("click", () => openModal(it.id));
       box.appendChild(div);
     });
   }
+
+  // 초기 실행
+  renderQuickChips();
+  loadInitialFromDB();
 </script>
 </body>
 </html>
