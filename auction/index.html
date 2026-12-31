@@ -2,6 +2,9 @@
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>이정은 집털이 경매</title>
   <style>
@@ -14,7 +17,7 @@
     .sync-dot.err { background: #ef4444; }
     .nick-btn { background: #374151; color: #f9fafb; border: none; padding: 6px 12px; border-radius: 999px; font-size: 13px; cursor: pointer; }
     .tabs { display: flex; background: #1f2937; border-bottom: 1px solid #374151; position: sticky; top: 0; z-index: 10; }
-    .tab-btn { flex: 1; padding: 12px 4px; background: none; border: none; color: #9ca3af; font-size: 14px; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; }
+    .tab-btn { flex: 1; padding: 12px 4px; background: none; border: none; color: #9ca3af; font-size: 13px; font-weight: 600; cursor: pointer; border-bottom: 3px solid transparent; }
     .tab-btn.active { color: #14b8a6; border-bottom-color: #14b8a6; }
     .view { display: none; padding: 16px; max-width: 600px; margin: 0 auto; }
     .view.active { display: block; }
@@ -30,11 +33,15 @@
     .status-msg { font-size: 13px; color: #fbbf24; margin-top: 8px; word-break: break-all; line-height: 1.4; }
     .status-ok { color: #34d399; }
     .status-err { color: #f87171; }
-    .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
-    input[type="text"], input[type="number"] { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #4b5563; background: #111827; color: #fff; font-size: 14px; }
+    .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+    input[type="text"], input[type="number"], input[type="password"] { flex: 1; min-width: 100px; padding: 10px 12px; border-radius: 8px; border: 1px solid #4b5563; background: #111827; color: #fff; font-size: 14px; }
     .grid-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
     .chip { background: #374151; color: #f3f4f6; border: none; padding: 8px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; }
     .chip.closed { background: #7f1d1d; color: #fecaca; }
+
+    /* List item */
+    .item-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; }
+    .item-row:active { opacity: 0.8; }
 
     /* History list */
     .history-box { margin-top: 14px; border-top: 1px solid #374151; padding-top: 10px; max-height: 140px; overflow-y: auto; }
@@ -59,11 +66,12 @@
 
 <header>
   <h1><span id="syncDot" class="sync-dot" title="DB 연결 상태"></span>🏠 이정은 집털이 경매</h1>
-  <button class="nick-btn" id="nickBtn">닉네임: 손님</button>
+  <button class="nick-btn" id="nickBtn">닉네임: 미설정</button>
 </header>
 
 <nav class="tabs">
-  <button class="tab-btn active" data-tab="scan">카메라 스캔</button>
+  <button class="tab-btn active" data-tab="scan">스캔</button>
+  <button class="tab-btn" data-tab="items">물건 목록</button>
   <button class="tab-btn" data-tab="mybids">내 입찰</button>
   <button class="tab-btn" data-tab="admin">관리자</button>
 </nav>
@@ -81,8 +89,8 @@
   </div>
 
   <div class="card">
-    <div style="font-size:14px; font-weight:600; margin-bottom:6px;">마커 번호 직접 열기 (테스트용)</div>
-    <div class="row">
+    <div style="font-size:14px; font-weight:600; margin-bottom:6px;">마커 번호 직접 열기</div>
+    <div class="row" style="flex-wrap:nowrap;">
       <input type="number" id="manualIdInput" min="0" max="999" placeholder="마커 ID (예: 0)" />
       <button class="btn btn-secondary btn-sm" id="manualOpenBtn" style="white-space:nowrap;">열기</button>
     </div>
@@ -90,22 +98,47 @@
   </div>
 </section>
 
-<!-- 2. 내 입찰 현황 탭 -->
+<!-- 2. 물건 목록 탭 (참가자용 전체 보기) -->
+<section id="tab-items" class="view">
+  <div class="card" style="padding:10px 14px;">
+    <div class="row" style="margin-top:0; flex-wrap:nowrap;">
+      <input type="text" id="itemSearchInput" placeholder="물건 이름 또는 번호 검색" />
+      <button class="btn btn-secondary btn-sm" id="filterToggleBtn" style="white-space:nowrap;">전체</button>
+    </div>
+  </div>
+  <div id="allItemsList"></div>
+</section>
+
+<!-- 3. 내 입찰 현황 탭 -->
 <section id="tab-mybids" class="view">
   <div id="myBidsList"></div>
 </section>
 
-<!-- 3. 관리자 탭 -->
+<!-- 4. 관리자 탭 (비밀번호 잠금) -->
 <section id="tab-admin" class="view">
-  <div class="card">
-    <div style="font-size:14px; font-weight:700; margin-bottom:4px;">전체 경매 제어</div>
-    <div id="dbStatusText" style="font-size:12px; color:#9ca3af; margin-bottom:8px;">DB 연결 확인 중...</div>
-    <div class="row">
-      <button class="btn btn-primary" id="openAllBtn">전체 오픈</button>
-      <button class="btn btn-danger" id="closeAllBtn">전체 마감</button>
+  <div id="adminLockCard" class="card" style="text-align:center; padding:24px 16px;">
+    <div style="font-size:16px; font-weight:700; margin-bottom:6px;">🔒 관리자 전용</div>
+    <div style="font-size:13px; color:#9ca3af; margin-bottom:14px;">비밀번호를 입력해 주세요.</div>
+    <div class="row" style="flex-wrap:nowrap; max-width:280px; margin:0 auto;">
+      <input type="password" id="adminPwInput" placeholder="비밀번호" inputmode="numeric" />
+      <button class="btn btn-primary btn-sm" id="adminUnlockBtn" style="white-space:nowrap;">확인</button>
     </div>
   </div>
-  <div id="adminList"></div>
+
+  <div id="adminContent" style="display:none;">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+        <div style="font-size:14px; font-weight:700;">전체 경매 제어</div>
+        <button class="btn btn-secondary btn-sm" id="adminLockBtn">잠금</button>
+      </div>
+      <div id="dbStatusText" style="font-size:12px; color:#9ca3af; margin-bottom:8px;">DB 연결 확인 중...</div>
+      <div class="row" style="flex-wrap:nowrap;">
+        <button class="btn btn-primary" id="openAllBtn">전체 오픈</button>
+        <button class="btn btn-danger" id="closeAllBtn">전체 마감</button>
+      </div>
+    </div>
+    <div id="adminList"></div>
+  </div>
 </section>
 
 <!-- 경매 팝업 모달 -->
@@ -128,7 +161,7 @@
         <button class="btn btn-secondary" data-step="5000">+5,000</button>
         <button class="btn btn-secondary" data-step="10000">+10,000</button>
       </div>
-      <div class="row">
+      <div class="row" style="flex-wrap:nowrap;">
         <input type="number" id="customBidInput" placeholder="직접 금액 입력" />
         <button class="btn btn-primary btn-sm" id="customBidBtn" style="white-space:nowrap;">입찰</button>
       </div>
@@ -147,9 +180,15 @@
 <script>
   const DB_URL = "https://home-auction-9079b-default-rtdb.firebaseio.com";
   const NICK_KEY = "home_auction_nick";
+  const ADMIN_AUTH_KEY = "home_auction_admin_ok";
+  const ADMIN_PW = "1234"; // 원하는 비밀번호로 변경하세요
   const SLOT_COUNT = 30; // 필요시 50, 100으로 변경
 
-  let nickname = localStorage.getItem(NICK_KEY) || "";
+  const savedNick = localStorage.getItem(NICK_KEY) || "";
+  let nickname = savedNick === "손님" ? "" : savedNick;
+  let isAdminUnlocked = localStorage.getItem(ADMIN_AUTH_KEY) === "1";
+  let itemListFilter = "ALL"; // ALL | OPEN | CLOSED
+
   let items = createDefaultItems();
   let currentItemId = null;
   let camStream = null;
@@ -203,8 +242,9 @@
   function refreshAllViews() {
     renderQuickChips();
     const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
+    if (activeTab === "items") renderAllItems();
     if (activeTab === "mybids") renderMyBids();
-    if (activeTab === "admin") renderAdmin();
+    if (activeTab === "admin" && isAdminUnlocked) renderAdmin();
     if (modal.classList.contains("open") && currentItemId !== null && items[currentItemId]) {
       openModal(currentItemId, true);
     }
@@ -214,11 +254,10 @@
   async function loadInitialFromDB() {
     try {
       setSyncState("loading", "Firebase에서 데이터 불러오는 중...");
-      const res = await fetch(`${DB_URL}/items.json`);
+      const res = await fetch(`${DB_URL}/items.json?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status} (DB 규칙이 테스트 모드인지 확인하세요)`);
       const data = await res.json();
       if (!data) {
-        // DB가 비어 있으면 초기 슬롯 업로드
         await fetch(`${DB_URL}/items.json`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -246,7 +285,6 @@
           if (payload.path === "/") {
             if (payload.data) items = normalizeItems(payload.data);
           } else {
-            // 부분 경로 업데이트 (예: /3, /3/price, /3/history/xxx)
             const parts = payload.path.split("/").filter(Boolean);
             const id = Number(parts[0]);
             if (!Number.isNaN(id)) {
@@ -256,10 +294,11 @@
               if (parts.length === 1 && payload.data) {
                 items[id] = normalizeItems({ [id]: payload.data })[id];
               } else if (parts.length === 2) {
-                items[id][parts[1]] = payload.data;
+                items[id][parts[1]] = payload.data === null && parts[1] === "history" ? {} : payload.data;
               } else if (parts.length === 3 && parts[1] === "history") {
                 if (!items[id].history) items[id].history = {};
-                items[id].history[parts[2]] = payload.data;
+                if (payload.data === null) delete items[id].history[parts[2]];
+                else items[id].history[parts[2]] = payload.data;
               }
             }
           }
@@ -299,7 +338,7 @@
   }
   function askNickname() {
     const next = prompt("참여할 닉네임(이름)을 입력하세요:", nickname || "");
-    if (next && next.trim()) {
+    if (next && next.trim() && next.trim() !== "손님") {
       nickname = next.trim();
       localStorage.setItem(NICK_KEY, nickname);
       renderNick();
@@ -311,6 +350,33 @@
   nickBtn.addEventListener("click", askNickname);
   renderNick();
 
+  // 관리자 잠금 UI 갱신
+  function updateAdminGate() {
+    document.getElementById("adminLockCard").style.display = isAdminUnlocked ? "none" : "block";
+    document.getElementById("adminContent").style.display = isAdminUnlocked ? "block" : "none";
+    if (isAdminUnlocked) renderAdmin();
+  }
+
+  document.getElementById("adminUnlockBtn").addEventListener("click", () => {
+    const pw = document.getElementById("adminPwInput").value;
+    if (pw === ADMIN_PW) {
+      isAdminUnlocked = true;
+      localStorage.setItem(ADMIN_AUTH_KEY, "1");
+      document.getElementById("adminPwInput").value = "";
+      updateAdminGate();
+    } else {
+      alert("비밀번호가 올바르지 않습니다.");
+    }
+  });
+  document.getElementById("adminPwInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") document.getElementById("adminUnlockBtn").click();
+  });
+  document.getElementById("adminLockBtn").addEventListener("click", () => {
+    isAdminUnlocked = false;
+    localStorage.removeItem(ADMIN_AUTH_KEY);
+    updateAdminGate();
+  });
+
   // 탭 전환
   document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -318,11 +384,66 @@
       document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
       btn.classList.add("active");
       document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      if (btn.dataset.tab === "items") renderAllItems();
       if (btn.dataset.tab === "mybids") renderMyBids();
-      if (btn.dataset.tab === "admin") renderAdmin();
+      if (btn.dataset.tab === "admin") updateAdminGate();
       if (btn.dataset.tab === "scan") renderQuickChips();
     });
   });
+
+  // 물건 목록 탭 (검색/필터)
+  const itemSearchInput = document.getElementById("itemSearchInput");
+  const filterToggleBtn = document.getElementById("filterToggleBtn");
+  itemSearchInput.addEventListener("input", renderAllItems);
+  filterToggleBtn.addEventListener("click", () => {
+    if (itemListFilter === "ALL") {
+      itemListFilter = "OPEN";
+      filterToggleBtn.textContent = "진행중";
+    } else if (itemListFilter === "OPEN") {
+      itemListFilter = "CLOSED";
+      filterToggleBtn.textContent = "마감";
+    } else {
+      itemListFilter = "ALL";
+      filterToggleBtn.textContent = "전체";
+    }
+    renderAllItems();
+  });
+
+  function renderAllItems() {
+    const box = document.getElementById("allItemsList");
+    const q = itemSearchInput.value.trim().toLowerCase();
+    const list = Object.values(items).filter(it => {
+      if (itemListFilter !== "ALL" && it.status !== itemListFilter) return false;
+      if (!q) return true;
+      return String(it.id).includes(q) || it.name.toLowerCase().includes(q) || (it.bidder || "").toLowerCase().includes(q);
+    });
+    if (list.length === 0) {
+      box.innerHTML = `<div class="card" style="color:#9ca3af; text-align:center;">표시할 물건이 없습니다.</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    list.forEach(it => {
+      const div = document.createElement("div");
+      div.className = "card item-row";
+      const isClosed = it.status === "CLOSED";
+      div.innerHTML = `
+        <div style="min-width:0; flex:1;">
+          <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
+            <span class="badge ${isClosed ? "badge-closed" : "badge-open"}">${isClosed ? "CLOSED" : "OPEN"}</span>
+            <span style="font-size:12px; color:#9ca3af;">#${String(it.id).padStart(2, "0")}</span>
+          </div>
+          <div style="font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${it.name}</div>
+          <div style="font-size:12px; color:#9ca3af; margin-top:2px;">최고 입찰: ${it.bidder || "없음"}</div>
+        </div>
+        <div style="text-align:right; flex-shrink:0;">
+          <div style="font-size:16px; font-weight:800; color:#2dd4bf;">${Number(it.price).toLocaleString()}원</div>
+          <div style="font-size:11px; color:#6b7280; margin-top:2px;">눌러서 입찰</div>
+        </div>
+      `;
+      div.addEventListener("click", () => openModal(it.id));
+      box.appendChild(div);
+    });
+  }
 
   // 비동기 스크립트 로더 (같은 폴더의 로컬 파일 불러오기)
   function loadScript(url) {
@@ -566,6 +687,7 @@
       await pushHistory(currentItemId, { bidder: nickname, price: newPrice, ts: now });
       openModal(currentItemId);
       renderQuickChips();
+      if (document.querySelector(".tab-btn.active")?.dataset.tab === "items") renderAllItems();
     } catch (err) {
       alert(`입찰 저장 실패: ${err.message}`);
     }
@@ -614,6 +736,7 @@
 
   // 관리자
   document.getElementById("openAllBtn").addEventListener("click", async () => {
+    if (!isAdminUnlocked) return;
     const updates = {};
     Object.values(items).forEach(it => {
       it.status = "OPEN";
@@ -629,6 +752,7 @@
   });
 
   document.getElementById("closeAllBtn").addEventListener("click", async () => {
+    if (!isAdminUnlocked) return;
     const updates = {};
     Object.values(items).forEach(it => {
       it.status = "CLOSED";
@@ -644,6 +768,7 @@
   });
 
   function renderAdmin() {
+    if (!isAdminUnlocked) return;
     const box = document.getElementById("adminList");
     box.innerHTML = "";
     Object.values(items).forEach(it => {
@@ -656,9 +781,9 @@
           <span class="badge ${it.status === "CLOSED" ? "badge-closed" : "badge-open"}">${it.status}</span>
         </div>
         <div style="font-size:12px; color:#9ca3af; margin-bottom:6px;">현재 최고: <span style="color:#2dd4bf;">${bidderInfo}</span></div>
-        <div class="row">
+        <div class="row" style="flex-wrap:nowrap;">
           <input type="text" value="${it.name}" class="name-in" />
-          <input type="number" value="${it.price}" class="price-in" style="max-width:120px;" />
+          <input type="number" value="${it.price}" class="price-in" style="max-width:110px;" />
         </div>
         <div class="row">
           <button class="btn btn-primary btn-sm save-btn">저장</button>
@@ -666,6 +791,7 @@
             ${it.status === "CLOSED" ? "다시 오픈" : "마감"}
           </button>
           <button class="btn btn-secondary btn-sm hist-btn">기록 보기</button>
+          <button class="btn btn-danger btn-sm reset-btn" style="background:#7f1d1d;">입찰 초기화</button>
         </div>
       `;
       div.querySelector(".save-btn").addEventListener("click", async () => {
@@ -693,6 +819,22 @@
         }
       });
       div.querySelector(".hist-btn").addEventListener("click", () => openModal(it.id));
+      div.querySelector(".reset-btn").addEventListener("click", async () => {
+        if (!confirm(`#${it.id}의 입찰자와 기록을 초기화할까요? (가격은 입력칸 값으로 설정됨)`)) return;
+        const resetPrice = parseInt(div.querySelector(".price-in").value, 10) || 5000;
+        it.price = resetPrice;
+        it.bidder = "";
+        it.status = "OPEN";
+        it.history = {};
+        try {
+          await patchItem(it.id, { price: resetPrice, bidder: "", status: "OPEN", history: null });
+          renderAdmin();
+          renderQuickChips();
+          alert(`#${it.id} 초기화 완료`);
+        } catch (err) {
+          alert(err.message);
+        }
+      });
       box.appendChild(div);
     });
   }
@@ -700,6 +842,9 @@
   // 초기 실행
   renderQuickChips();
   loadInitialFromDB();
+  if (!nickname) {
+    setTimeout(() => askNickname(), 300);
+  }
 </script>
 </body>
 </html>
