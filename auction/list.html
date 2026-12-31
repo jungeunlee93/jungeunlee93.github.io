@@ -13,7 +13,9 @@
     .header-inner { max-width: 960px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     header h1 { font-size: 18px; font-weight: 800; color: #111827; }
     .sub-text { font-size: 12px; color: #6b7280; margin-top: 2px; }
+
     .go-bid-btn { background: #007E5D; color: #fff; text-decoration: none; padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+    .go-bid-btn.disabled { background: #e5e7eb; color: #9ca3af; cursor: not-allowed; pointer-events: none; }
 
     .container { max-width: 960px; margin: 0 auto; padding: 16px; }
     .search-box { width: 100%; padding: 11px 14px; border-radius: 10px; border: 1px solid #d1d5db; background: #ffffff; font-size: 14px; margin-bottom: 8px; }
@@ -61,7 +63,11 @@
       <h1>🏠 이정은 집털이 경매</h1>
       <div class="sub-text" id="statusText">물건 목록 불러오는 중...</div>
     </div>
-    <a href="./" class="go-bid-btn">경매 참여 →</a>
+    <!-- 경매 오픈 전 비활성화 상태 -->
+    <span class="go-bid-btn disabled" aria-disabled="true">경매 오픈 전</span>
+    <!-- 경매 당일 오픈 시 위 span을 지우고 아래 줄 주석 해제
+    <a href="../" class="go-bid-btn">경매 참여 →</a>
+    -->
   </div>
 </header>
 
@@ -101,7 +107,8 @@
   var detailModal = document.getElementById("detailModal");
 
   function getPhotoUrl(id) {
-    return "./images/" + id + ".jpg";
+    // auction/list/index.html 기준 상위 폴더의 images/ 참조
+    return "../images/" + id + ".jpg";
   }
 
   function groupByRoom(list) {
@@ -243,7 +250,7 @@
           var id = Number(k);
           var raw = data[k];
           if (isNaN(id) || !raw) return;
-          // 아직 이름을 안 바꾼 기본 슬롯(예: "물건 #12")은 제외하려면 아래 주석 해제
+          // 아직 이름을 안 바꾼 기본 슬롯은 제외하려면 아래 주석 해제
           // if (raw.name === "물건 #" + String(id).padStart(2, "0") && !raw.desc && !raw.room) return;
           allItems.push({
             id: id,
