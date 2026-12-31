@@ -24,8 +24,9 @@
     .cam-wrap { position: relative; width: 100%; margin: 12px 0; border-radius: 12px; overflow: hidden; background: #000; display: none; }
     video { width: 100%; display: block; max-height: 360px; object-fit: cover; }
     #overlayCanvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-    .status-msg { font-size: 13px; color: #fbbf24; margin-top: 8px; word-break: break-all; }
+    .status-msg { font-size: 13px; color: #fbbf24; margin-top: 8px; word-break: break-all; line-height: 1.4; }
     .status-ok { color: #34d399; }
+    .status-err { color: #f87171; }
     .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
     input[type="text"], input[type="number"] { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #4b5563; background: #111827; color: #fff; font-size: 14px; }
     .grid-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -127,15 +128,10 @@
   </div>
 </div>
 
-<!-- js-aruco2 (cv.js + aruco.js) -->
-<script src="https://cdn.jsdelivr.net/npm/js-aruco2@1.0.2/src/cv.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/js-aruco2@1.0.2/src/aruco.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/js-aruco2@1.0.2/src/dictionaries/aruco_4x4_50.js"></script>
-
 <script>
   const STORAGE_KEY = "home_auction_items_v1";
   const NICK_KEY = "home_auction_nick";
-  const SLOT_COUNT = 30;
+  const SLOT_COUNT = 30; // 50개까지 필요하면 50으로 변경
 
   let nickname = localStorage.getItem(NICK_KEY) || "손님";
   let items = loadItems();
@@ -144,6 +140,7 @@
   let detector = null;
   let scanLoopId = null;
   let lastOpenedAt = 0;
+  let arucoLoadState = "idle"; // idle | loading | ready | error
 
   function loadItems() {
     try {
@@ -184,4 +181,320 @@
   renderNick();
 
   // 탭 전환
-  document.querySelectorAll(".tab-btn").for
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+      if (btn.dataset.tab === "mybids") renderMyBids();
+      if (btn.dataset.tab === "admin") renderAdmin();
+      if (btn.dataset.tab === "scan") renderQuickChips();
+    });
+  });
+
+  // 비동기 스크립트 로더 (페이지 먹통 방지)
+  function loadScript(url) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = url;
+      s.async = false;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error(`로딩 실패: ${url}`));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function ensureArucoLoaded() {
+    if (arucoLoadState === "ready") return true;
+    if (arucoLoadState === "loading") return false;
+    arucoLoadState = "loading";
+    try {
+      await loadScript("https://cdn.jsdelivr.net/npm/js-aruco2@1.0.2/src/cv.js");
+      await loadScript("https://cdn.jsdelivr.net/npm/js-aruco2@1.0.2/src/aruco.js");
+      // dictionary 파일은 없어도 기본 ARUCO_MIP_36h12 등은 내장되어 있을 수 있어 선택적으로 시도
+      try {
+        await loadScript("https://cdn.jsdelivr.net/npm/js-aruco2@1.0.2/src/dictionaries/aruco_4x4_50.js");
+      } catch (_) {}
+
+      if (typeof AR !== "undefined" && AR.Detector) {
+        try {
+          detector = new AR.Detector({ dictionaryName: "ARUCO_4X4_50" });
+        } catch (_) {
+          detector = new AR.Detector();
+        }
+        arucoLoadState = "ready";
+        return true;
+      }
+      throw new Error("AR.Detector가 정의되지 않았습니다.");
+    } catch (e) {
+      arucoLoadState = "error";
+      console.warn(e);
+      return false;
+    }
+  }
+
+  // 카메라 & 아루코 스캔
+  const startCamBtn = document.getElementById("startCamBtn");
+  const camWrap = document.getElementById("camWrap");
+  const video = document.getElementById("video");
+  const procCanvas = document.getElementById("procCanvas");
+  const procCtx = procCanvas.getContext("2d", { willReadFrequently: true });
+  const overlayCanvas = document.getElementById("overlayCanvas");
+  const overlayCtx = overlayCanvas.getContext("2d");
+  const camStatus = document.getElementById("camStatus");
+
+  function scanFrame() {
+    if (!camStream || video.readyState < 2) {
+      scanLoopId = requestAnimationFrame(scanFrame);
+      return;
+    }
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if (w && h) {
+      procCanvas.width = w;
+      procCanvas.height = h;
+      overlayCanvas.width = w;
+      overlayCanvas.height = h;
+      procCtx.drawImage(video, 0, 0, w, h);
+      overlayCtx.clearRect(0, 0, w, h);
+
+      if (detector) {
+        try {
+          const imgData = procCtx.getImageData(0, 0, w, h);
+          const markers = detector.detect(imgData);
+          if (markers && markers.length > 0) {
+            const m = markers[0];
+            overlayCtx.strokeStyle = "#10b981";
+            overlayCtx.lineWidth = 5;
+            overlayCtx.beginPath();
+            m.corners.forEach((c, idx) => {
+              if (idx === 0) overlayCtx.moveTo(c.x, c.y);
+              else overlayCtx.lineTo(c.x, c.y);
+            });
+            overlayCtx.closePath();
+            overlayCtx.stroke();
+
+            camStatus.className = "status-msg status-ok";
+            camStatus.textContent = `감지됨: 마커 ID #${m.id}`;
+
+            const now = Date.now();
+            if (items[m.id] && !modal.classList.contains("open") && now - lastOpenedAt > 1200) {
+              lastOpenedAt = now;
+              openModal(m.id);
+            }
+          } else {
+            camStatus.className = "status-msg";
+            camStatus.textContent = "스캔 중... 4x4 (ID 0~49) 마커를 비춰주세요.";
+          }
+        } catch (err) {
+          camStatus.className = "status-msg status-err";
+          camStatus.textContent = `인식 오류: ${err.message}`;
+        }
+      }
+    }
+    scanLoopId = requestAnimationFrame(scanFrame);
+  }
+
+  startCamBtn.addEventListener("click", async () => {
+    if (camStream) {
+      cancelAnimationFrame(scanLoopId);
+      camStream.getTracks().forEach(t => t.stop());
+      camStream = null;
+      camWrap.style.display = "none";
+      startCamBtn.textContent = "📷 카메라 스캔 시작하기";
+      camStatus.className = "status-msg";
+      camStatus.textContent = "카메라가 중지되었습니다.";
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      camStatus.className = "status-msg status-err";
+      camStatus.textContent = "이 브라우저는 카메라 API를 지원하지 않습니다.";
+      return;
+    }
+    try {
+      camStatus.className = "status-msg";
+      camStatus.textContent = "카메라 권한 요청 중...";
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+        audio: false
+      });
+      video.srcObject = camStream;
+      camWrap.style.display = "block";
+      startCamBtn.textContent = "⏹ 카메라 끄기";
+
+      camStatus.textContent = "카메라 켜짐! 아루코 인식 엔진 로딩 중...";
+      const ok = await ensureArucoLoaded();
+      if (ok) {
+        camStatus.className = "status-msg status-ok";
+        camStatus.textContent = "스캔 준비 완료! 마커를 비춰주세요.";
+      } else {
+        camStatus.className = "status-msg status-err";
+        camStatus.textContent = "카메라는 정상 작동하지만 아루코 엔진(CDN) 로딩에 실패했습니다. 아래 수동 번호 열기를 사용하세요.";
+      }
+      scanLoopId = requestAnimationFrame(scanFrame);
+    } catch (err) {
+      camStatus.className = "status-msg status-err";
+      camStatus.textContent = `카메라 오류: ${err.name} - ${err.message}`;
+    }
+  });
+
+  // 빠른 칩 & 수동 열기
+  function renderQuickChips() {
+    const box = document.getElementById("quickChips");
+    box.innerHTML = "";
+    Object.values(items).slice(0, 12).forEach(it => {
+      const b = document.createElement("button");
+      b.className = `chip ${it.status === "CLOSED" ? "closed" : ""}`;
+      b.textContent = `#${String(it.id).padStart(2, "0")} ${it.name}`;
+      b.addEventListener("click", () => openModal(it.id));
+      box.appendChild(b);
+    });
+  }
+  renderQuickChips();
+
+  document.getElementById("manualOpenBtn").addEventListener("click", () => {
+    const id = parseInt(document.getElementById("manualIdInput").value, 10);
+    if (isNaN(id) || !items[id]) {
+      alert(`0 ~ ${SLOT_COUNT - 1} 사이의 번호를 입력하세요.`);
+      return;
+    }
+    openModal(id);
+  });
+
+  // 모달 열기/입찰
+  const modal = document.getElementById("itemModal");
+  function openModal(id) {
+    currentItemId = id;
+    const it = items[id];
+    document.getElementById("modalIdLabel").textContent = `ID #${String(id).padStart(2, "0")}`;
+    document.getElementById("modalTitle").textContent = it.name;
+    document.getElementById("modalPrice").textContent = `${it.price.toLocaleString()}원`;
+    document.getElementById("modalBidder").textContent = it.bidder || "입찰자 없음";
+    const badge = document.getElementById("modalBadge");
+    const isClosed = it.status === "CLOSED";
+    badge.textContent = isClosed ? "CLOSED" : "OPEN";
+    badge.className = `badge ${isClosed ? "badge-closed" : "badge-open"}`;
+    document.getElementById("bidControls").style.display = isClosed ? "none" : "block";
+    document.getElementById("closedNotice").style.display = isClosed ? "block" : "none";
+    document.getElementById("customBidInput").value = "";
+    modal.classList.add("open");
+  }
+
+  document.getElementById("closeModalBtn").addEventListener("click", () => {
+    lastOpenedAt = Date.now();
+    modal.classList.remove("open");
+  });
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) {
+      lastOpenedAt = Date.now();
+      modal.classList.remove("open");
+    }
+  });
+
+  function placeBid(newPrice) {
+    if (currentItemId === null) return;
+    const it = items[currentItemId];
+    if (it.status === "CLOSED") return alert("마감된 경매입니다.");
+    if (isNaN(newPrice) || newPrice <= it.price) {
+      return alert(`현재가(${it.price.toLocaleString()}원)보다 높은 금액을 입력하세요.`);
+    }
+    it.price = newPrice;
+    it.bidder = nickname;
+    saveItems();
+    openModal(currentItemId);
+    renderQuickChips();
+  }
+
+  document.querySelectorAll("[data-step]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (currentItemId === null) return;
+      placeBid(items[currentItemId].price + parseInt(btn.dataset.step, 10));
+    });
+  });
+  document.getElementById("customBidBtn").addEventListener("click", () => {
+    placeBid(parseInt(document.getElementById("customBidInput").value, 10));
+  });
+
+  // 내 입찰
+  function renderMyBids() {
+    const box = document.getElementById("myBidsList");
+    const mine = Object.values(items).filter(it => it.bidder === nickname);
+    if (mine.length === 0) {
+      box.innerHTML = `<div class="card" style="color:#9ca3af; text-align:center;">아직 최고 입찰한 물건이 없습니다.</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    mine.forEach(it => {
+      const div = document.createElement("div");
+      div.className = "card";
+      div.style.display = "flex";
+      div.style.justifyContent = "space-between";
+      div.style.alignItems = "center";
+      div.innerHTML = `
+        <div>
+          <div style="font-weight:700;">#${String(it.id).padStart(2, "0")} ${it.name}</div>
+          <div style="font-size:13px; color:#2dd4bf;">${it.price.toLocaleString()}원 · ${it.status}</div>
+        </div>
+        <button class="btn btn-secondary btn-sm">열기</button>
+      `;
+      div.querySelector("button").addEventListener("click", () => openModal(it.id));
+      box.appendChild(div);
+    });
+  }
+
+  // 관리자
+  document.getElementById("openAllBtn").addEventListener("click", () => {
+    Object.values(items).forEach(it => it.status = "OPEN");
+    saveItems();
+    renderAdmin();
+    renderQuickChips();
+  });
+  document.getElementById("closeAllBtn").addEventListener("click", () => {
+    Object.values(items).forEach(it => it.status = "CLOSED");
+    saveItems();
+    renderAdmin();
+    renderQuickChips();
+  });
+
+  function renderAdmin() {
+    const box = document.getElementById("adminList");
+    box.innerHTML = "";
+    Object.values(items).forEach(it => {
+      const div = document.createElement("div");
+      div.className = "card";
+      div.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong>ID #${String(it.id).padStart(2, "0")}</strong>
+          <span class="badge ${it.status === "CLOSED" ? "badge-closed" : "badge-open"}">${it.status}</span>
+        </div>
+        <div class="row">
+          <input type="text" value="${it.name}" class="name-in" />
+          <input type="number" value="${it.price}" class="price-in" style="max-width:120px;" />
+        </div>
+        <div class="row">
+          <button class="btn btn-primary btn-sm save-btn">저장</button>
+          <button class="btn ${it.status === "CLOSED" ? "btn-secondary" : "btn-danger"} btn-sm toggle-btn">
+            ${it.status === "CLOSED" ? "다시 오픈" : "마감"}
+          </button>
+        </div>
+      `;
+      div.querySelector(".save-btn").addEventListener("click", () => {
+        it.name = div.querySelector(".name-in").value.trim() || it.name;
+        it.price = parseInt(div.querySelector(".price-in").value, 10) || it.price;
+        saveItems();
+        renderQuickChips();
+        alert(`#${it.id} 저장됨`);
+      });
+      div.querySelector(".toggle-btn").addEventListener("click", () => {
+        it.status = it.status === "CLOSED" ? "OPEN" : "CLOSED";
+        saveItems();
+        renderAdmin();
+        renderQuickChips();
+      });
+      box.appendChild(div);
+    });
+  }
+</script>
+</body>
+</html>
